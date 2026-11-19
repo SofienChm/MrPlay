@@ -10,12 +10,14 @@ import 'data/repositories/settings_repository.dart';
 import 'presentation/pages/hub_page.dart';
 import 'presentation/widgets/persistent_webview.dart';
 import 'providers/player_provider.dart';
+import 'services/ad_config_service.dart';
 import 'services/analytics_service.dart';
 import 'services/share_link_handler.dart';
 import 'services/spotlight_service.dart';
 import 'services/data_export_service.dart';
 import 'services/update_check_service.dart';
 import 'widgets/persistent_player_shell.dart';
+import 'widgets/floating_native_ad_slot.dart';
 import 'widgets/unified_banner_ad_slot.dart';
 import 'widgets/link_resolver_sheet.dart';
 
@@ -303,19 +305,44 @@ class _MrPlayAppState extends State<MrPlayApp> {
                         child: ValueListenableBuilder<bool>(
                           valueListenable: PersistentWebViewState.layerVisible,
                           builder: (context, webviewVisible, _) {
-                            // The hub shows its own inline banner; the floating
+                            // The hub shows its own inline ad; the floating
                             // one only floats over an open platform (webview
                             // layer).
                             if (!webviewVisible) return const SizedBox.shrink();
                             return Consumer(
                               builder: (context, ref, _) {
                                 final state = ref.watch(playerProvider);
-                                // Don't float the banner over the fullscreen
-                                // player.
-                                final hide = state.currentVideo != null &&
-                                    !state.isMinimized;
-                                return UnifiedBannerAdSlot(
-                                  isVisible: !hide,
+                                final ads = AdConfigService.instance;
+                                return ListenableBuilder(
+                                  listenable: Listenable.merge([
+                                    ads.hubNativeAdUnitId,
+                                    ads.hubNativeEnabled,
+                                  ]),
+                                  builder: (context, _) {
+                                    // Old floating banner until a native unit
+                                    // is set in Remote Config.
+                                    if (ads.hubNativeAdUnitId.value.isEmpty ||
+                                        !ads.hubNativeEnabled.value) {
+                                      return UnifiedBannerAdSlot(
+                                        isVisible: state.currentVideo == null ||
+                                            state.isMinimized,
+                                      );
+                                    }
+                                    // Shown on the expanded video tab too
+                                    // (clear of its right-hand buttons); hidden
+                                    // when the tab is collapsed or the full
+                                    // player is up.
+                                    final hide = state.isVideoTab
+                                        ? state.isMinimized
+                                        : state.currentVideo != null &&
+                                            !state.isMinimized;
+                                    return FloatingNativeAdSlot(
+                                      isVisible: !hide,
+                                      showToken: state.isVideoTab
+                                          ? state.currentVideo?.videoUrl
+                                          : null,
+                                    );
+                                  },
                                 );
                               },
                             );

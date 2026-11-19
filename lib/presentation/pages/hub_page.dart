@@ -286,13 +286,29 @@ class _HubPageState extends State<HubPage> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                Center(
-                  child: UnifiedBannerAdSlot(
-                    adSize: AdSize.banner,
-                    alignment: Alignment.center,
-                    showDismissButton: false,
-                    adUnitNotifier: AdConfigService.instance.hubBannerAdUnitId,
-                    enabledNotifier: AdConfigService.instance.hubBannerEnabled,
+                // Like iOS the hub only carries the native ad; the banner
+                // stays as a fallback until a native unit is set remotely.
+                ValueListenableBuilder<String>(
+                  valueListenable: AdConfigService.instance.hubNativeAdUnitId,
+                  builder: (context, nativeUnit, _) =>
+                      ValueListenableBuilder<bool>(
+                    valueListenable: AdConfigService.instance.hubNativeEnabled,
+                    builder: (context, nativeEnabled, _) {
+                      if (nativeUnit.isNotEmpty && nativeEnabled) {
+                        return const SizedBox.shrink();
+                      }
+                      return Center(
+                        child: UnifiedBannerAdSlot(
+                          adSize: AdSize.banner,
+                          alignment: Alignment.center,
+                          showDismissButton: false,
+                          adUnitNotifier:
+                              AdConfigService.instance.hubBannerAdUnitId,
+                          enabledNotifier:
+                              AdConfigService.instance.hubBannerEnabled,
+                        ),
+                      );
+                    },
                   ),
                 ),
                 const SizedBox(height: 8),
