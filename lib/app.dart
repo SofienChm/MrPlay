@@ -15,6 +15,7 @@ import 'services/spotlight_service.dart';
 import 'services/siri_shortcuts_service.dart';
 import 'services/data_export_service.dart';
 import 'widgets/persistent_player_shell.dart';
+import 'ad_config.dart';
 import 'widgets/floating_native_ad_slot.dart';
 import 'widgets/link_resolver_sheet.dart';
 
@@ -231,11 +232,23 @@ class _MrPlayAppState extends State<MrPlayApp> with WidgetsBindingObserver {
                       return ValueListenableBuilder<bool>(
                         valueListenable: PersistentWebViewState.hubVisible,
                         builder: (context, hubVisible, _) {
-                          return FloatingNativeAdSlot(
-                            isVisible: !hubVisible && !hide,
-                            showToken: state.isVideoTab
-                                ? state.currentVideo?.videoUrl
-                                : null,
+                          final show = !hubVisible && !hide;
+                          // Feed and video tab each keep their own ad unit
+                          // (and close/refresh state).
+                          return Stack(
+                            children: [
+                              FloatingNativeAdSlot(
+                                adUnitId: AdConfig.feedNativeAdUnitId,
+                                isVisible: show && !state.isVideoTab,
+                              ),
+                              FloatingNativeAdSlot(
+                                adUnitId: AdConfig.videoTabNativeAdUnitId,
+                                isVisible: show && state.isVideoTab,
+                                showToken: state.isVideoTab
+                                    ? state.currentVideo?.videoUrl
+                                    : null,
+                              ),
+                            ],
                           );
                         },
                       );

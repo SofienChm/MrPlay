@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
-import '../ad_config.dart';
 
 /// Floating Native Advanced ad shown over the webview (browse page and the
 /// expanded video tab), in the old floating banner's spot. Uses the hub's
@@ -9,11 +8,13 @@ import '../ad_config.dart';
 /// or on a new video tab ([showToken] changes), with a fresh ad at most once a
 /// minute. The close button takes the top-right corner (AdChoices is top-left).
 class FloatingNativeAdSlot extends StatefulWidget {
+  final String adUnitId;
   final bool isVisible;
   final Object? showToken;
 
   const FloatingNativeAdSlot({
     super.key,
+    required this.adUnitId,
     required this.isVisible,
     this.showToken,
   });
@@ -94,7 +95,7 @@ class _FloatingNativeAdSlotState extends State<FloatingNativeAdSlot>
 
   void _loadAd() {
     if (!_isActive || _loadingAd != null) return;
-    final unitId = AdConfig.floatingNativeAdUnitId;
+    final unitId = widget.adUnitId;
     _loadingAd = NativeAd(
       adUnitId: unitId,
       request: const AdRequest(),
