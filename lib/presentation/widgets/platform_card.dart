@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/utils/tv_mode.dart';
 import '../../data/models/platform_model.dart';
 
 class PlatformCard extends StatefulWidget {
@@ -104,7 +105,10 @@ class _PlatformCardState extends State<PlatformCard>
         : Colors.white70;
     final subtitle = widget.platform.subtitle;
 
-    return GestureDetector(
+    // Remote OK button on Android TV (no-op wrapper on phones).
+    return TvFocusable(
+      onSelect: widget.onTap,
+      child: GestureDetector(
       onTapDown: (_) => _controller.forward(),
       onTapUp: (_) {
         _controller.reverse();
@@ -163,6 +167,7 @@ class _PlatformCardState extends State<PlatformCard>
             ],
           ),
         ),
+      ),
       ),
     );
   }

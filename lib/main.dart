@@ -7,6 +7,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'app.dart';
+import 'core/utils/tv_mode.dart';
 import 'data/models/favorite_video.dart';
 import 'data/models/custom_bookmark.dart';
 import 'data/models/queue_item.dart';
@@ -54,6 +55,8 @@ Future<void> _gatherConsent() async {
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Android TV detection (always false on phones).
+  await TvMode.init();
 
   final session = await AudioSession.instance;
   // iOS needs a dedicated AVAudioSession so the WebView keeps playing audio

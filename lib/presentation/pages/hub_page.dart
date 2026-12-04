@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../../core/constants/platform_constants.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/hub_backgrounds.dart';
+import '../../core/utils/tv_mode.dart';
 import '../../data/models/custom_bookmark.dart';
 import '../../data/models/platform_model.dart';
 import '../../data/repositories/custom_bookmarks_repository.dart';
@@ -33,6 +35,11 @@ class _HubPageState extends State<HubPage> {
   List<PlatformModel> _filteredPlatforms = PlatformConstants.platforms;
   bool _showResults = false;
   String _defaultPlatform = 'YouTube';
+
+  /// Android TV: the search box only opens the keyboard after OK is pressed on
+  /// it, not as soon as the remote passes over it. Unused on phones.
+  final FocusNode _tvSearchFocus = FocusNode();
+  bool _tvTyping = false;
 
   List<PlatformModel> get _allPlatforms {
     final bookmarks = _customBookmarks
@@ -65,6 +72,7 @@ class _HubPageState extends State<HubPage> {
   void initState() {
     super.initState();
     _searchController.addListener(_syncSearchFromController);
+    if (TvMode.isTv) _tvSearchFocus.addListener(_onTvSearchFocus);
     _loadCustomBookmarks();
     _loadDefaultPlatform();
   }
@@ -92,7 +100,30 @@ class _HubPageState extends State<HubPage> {
   void dispose() {
     _searchController.removeListener(_syncSearchFromController);
     _searchController.dispose();
+    _tvSearchFocus.dispose();
     super.dispose();
+  }
+
+  void _onTvSearchFocus() {
+    if (!_tvSearchFocus.hasFocus && _tvTyping) {
+      setState(() => _tvTyping = false);
+    }
+  }
+
+  KeyEventResult _onTvSearchKey(FocusNode node, KeyEvent event) {
+    if (_tvTyping || event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.select &&
+        key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    setState(() => _tvTyping = true);
+    // Once the field is editable (next frame), bring up the keyboard.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+    });
+    return KeyEventResult.handled;
   }
 
   void _syncSearchFromController() {
@@ -220,6 +251,16 @@ class _HubPageState extends State<HubPage> {
     );
   }
 
+  Widget _tvSearchWrapper(Widget field) {
+    if (!TvMode.isTv) return field;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: _onTvSearchKey,
+      child: field,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<int>(
@@ -262,8 +303,10 @@ class _HubPageState extends State<HubPage> {
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: AppColors.border, width: 1),
                     ),
-                    child: TextField(
+                    child: _tvSearchWrapper(TextField(
                       controller: _searchController,
+                      focusNode: TvMode.isTv ? _tvSearchFocus : null,
+                      readOnly: TvMode.isTv && !_tvTyping,
                       onSubmitted: _onSearchSubmitted,
                       style: const TextStyle(color: Colors.white, fontSize: 14),
                       decoration: InputDecoration(
@@ -283,7 +326,7 @@ class _HubPageState extends State<HubPage> {
                         contentPadding:
                             const EdgeInsets.symmetric(vertical: 13),
                       ),
-                    ),
+                    )),
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -340,11 +383,13 @@ class _HubPageState extends State<HubPage> {
                           padding: const EdgeInsets.symmetric(horizontal: 20),
                           child: GridView.builder(
                             gridDelegate:
-                                const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 3,
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                              // TV: smaller cards so more than one row fits on
+                              // the wide screen.
+                              crossAxisCount: TvMode.isTv ? 5 : 3,
                               crossAxisSpacing: 12,
                               mainAxisSpacing: 12,
-                              childAspectRatio: 0.95,
+                              childAspectRatio: TvMode.isTv ? 1.25 : 0.95,
                             ),
                             itemCount: _filteredPlatforms.length +
                                 (_showResults ? 0 : 1),
@@ -481,7 +526,9 @@ class _MoreCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return TvFocusable(
+      onSelect: onTap,
+      child: GestureDetector(
       onTap: onTap,
       child: Container(
         decoration: BoxDecoration(
@@ -522,6 +569,7 @@ class _MoreCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }

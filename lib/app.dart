@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'core/theme/app_theme.dart';
+import 'core/utils/tv_cursor.dart';
+import 'core/utils/tv_mode.dart';
 import 'data/repositories/settings_repository.dart';
 import 'presentation/pages/hub_page.dart';
 import 'presentation/widgets/persistent_webview.dart';
@@ -332,6 +334,10 @@ class _MrPlayAppState extends State<MrPlayApp> with WidgetsBindingObserver {
               theme: AppTheme.lightTheme(accent),
               darkTheme: AppTheme.darkTheme(accent),
               themeMode: themeMode,
+              // TV only: outline the item the remote has selected.
+              builder: TvMode.isTv
+                  ? (context, child) => TvFocusRing(child: child!)
+                  : null,
               home: PopScope(
                 canPop: false,
                 onPopInvokedWithResult: (didPop, result) {
@@ -341,7 +347,14 @@ class _MrPlayAppState extends State<MrPlayApp> with WidgetsBindingObserver {
                 child: Scaffold(
                   body: Stack(
                     children: [
-                      const HubPage(),
+                      // TV: the remote must not wander onto the hidden hub
+                      // while a web page covers it.
+                      TvMode.isTv
+                          ? TvExcludeFocus(
+                              excluded: PersistentWebViewState.layerVisible,
+                              child: const HubPage(),
+                            )
+                          : const HubPage(),
                       // The webview layer self-hides (SizedBox.shrink) until it
                       // is loaded. The video tab lives INSIDE PersistentWebView
                       // (see _videoTabUrl), so the app stack no longer mounts it.
@@ -425,6 +438,15 @@ class _MrPlayAppState extends State<MrPlayApp> with WidgetsBindingObserver {
                           },
                         ),
                       ),
+                      // TV: remote-driven pointer over the web pages.
+                      if (TvMode.isTv)
+                        Positioned.fill(
+                          child: TvCursorLayer(
+                            active: PersistentWebViewState.layerVisible,
+                            webViewKey: MrPlayApp.webViewKey,
+                            onBack: _handleSystemBack,
+                          ),
+                        ),
                     ],
                   ),
                 ),

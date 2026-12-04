@@ -53,7 +53,8 @@ class RecentActivityService {
       'url': video.videoUrl,
       'platform': video.platform.isEmpty ? 'Web' : video.platform,
     };
-    final entries = await load();
+    // Copy: load() returns a read-only const list when nothing is stored yet.
+    final entries = [...await load()];
     entries.removeWhere((e) => e['url'] == video.videoUrl);
     entries.insert(0, entry);
     if (entries.length > _maxEntries) {

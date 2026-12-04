@@ -8,6 +8,8 @@ import 'package:audio_session/audio_session.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/constants/youtube_js.dart';
 import '../../core/constants/content_blocker_js.dart';
+import '../../core/constants/tv_js.dart';
+import '../../core/utils/tv_mode.dart';
 import '../../core/constants/media_observer_js.dart';
 import '../../core/constants/webview_ad_blocker.dart';
 import '../../models/video.dart';
@@ -2001,6 +2003,11 @@ void _enterBackground() {
                   source: YouTubeJS.playerControlsScript,
                   injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
                 ),
+                if (TvMode.isTv)
+                  UserScript(
+                    source: TvJS.playerButtonsClickFix,
+                    injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+                  ),
                 UserScript(
                   source: MediaObserverJS.genericObserverScript,
                   injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
@@ -2144,6 +2151,12 @@ void _enterBackground() {
                         injectionTime:
                             UserScriptInjectionTime.AT_DOCUMENT_START,
                       ),
+                      if (TvMode.isTv)
+                        UserScript(
+                          source: TvJS.playerButtonsClickFix,
+                          injectionTime:
+                              UserScriptInjectionTime.AT_DOCUMENT_START,
+                        ),
                       UserScript(
                         source: MediaObserverJS.genericObserverScript,
                         injectionTime:
@@ -2404,6 +2417,34 @@ void _enterBackground() {
   void resetToHub() => _goToHub();
 
   bool get isPlaying => ref.read(playerProvider).isPlaying;
+
+  // ---- Android TV remote (only called from tv_cursor.dart) ----
+
+  /// Whether a video is in web fullscreen on the page being watched.
+  Future<bool> tvIsFullscreen() async {
+    final controller = _activeController;
+    if (controller == null) return false;
+    try {
+      return await controller.evaluateJavascript(
+              source: '!!document.fullscreenElement') ==
+          true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Same play/pause path as the media notification button.
+  void tvTogglePlay() => _onRemoteCommand('toggle');
+
+  /// Jumps the current video by [seconds] (negative = back).
+  void tvSeekBy(int seconds) {
+    _activeController?.evaluateJavascript(source: '''
+      (function() {
+        var v = $_activeVideoJs;
+        if (v) v.currentTime = Math.max(0, v.currentTime + ($seconds));
+      })();
+    ''');
+  }
 
   /// Android system back button. Walks back through the app's layers in a
   /// natural order: collapse the open video tab -> step back within the

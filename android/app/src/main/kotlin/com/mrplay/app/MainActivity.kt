@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.view.KeyEvent
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -15,6 +16,9 @@ class MainActivity : FlutterActivity() {
   private var mediaChannel: MethodChannel? = null
   private var appChannel: MethodChannel? = null
   private var pendingShortcutUrl: String? = null
+  private var tvChannel: MethodChannel? = null
+  /** Android TV pointer mode, switched on by the Dart side only on TVs. */
+  private var tvCursorMode = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     pendingShortcutUrl = extractShortcutUrl(intent)
@@ -79,6 +83,23 @@ class MainActivity : FlutterActivity() {
     MediaSessionManager.attach(channel)
     MediaSessionManager.ensureSession(this)
 
+    // Android TV: while a web page is shown, the remote's arrows / OK drive the
+    // on-screen pointer (see tv_cursor.dart). Never enabled on phones.
+    val tvChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.mrplay/tv")
+    this.tvChannel = tvChannel
+    tvChannel.setMethodCallHandler { call, result ->
+      when (call.method) {
+        "setCursorMode" -> {
+          tvCursorMode = call.arguments == true
+          // Leaving the web page: take key focus back from the (now hidden)
+          // WebView so the remote drives the Flutter screens again.
+          if (!tvCursorMode) findViewById<android.view.View>(FLUTTER_VIEW_ID)?.requestFocus()
+          result.success(null)
+        }
+        else -> result.notImplemented()
+      }
+    }
+
     // App shortcuts (long-press launcher icon) → `mrplay://open?url=...`.
     val appChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.mrplay/app")
     this.appChannel = appChannel
@@ -88,9 +109,36 @@ class MainActivity : FlutterActivity() {
           result.success(pendingShortcutUrl)
           pendingShortcutUrl = null
         }
+        // Android TV / Google TV: the Dart side switches on remote (D-pad)
+        // support only when this is true; phones always get false.
+        "isTv" -> {
+          val uiMode = getSystemService(android.app.UiModeManager::class.java)
+          result.success(
+              uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+                  packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK))
+        }
         else -> result.notImplemented()
       }
     }
+  }
+
+  /**
+   * TV pointer mode: hands the remote's arrow / OK / page / Back keys to Flutter's
+   * pointer instead of whichever view has focus (the web page would otherwise
+   * swallow them). The on-screen keyboard still receives them first while open.
+   */
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    val channel = tvChannel
+    if (tvCursorMode && channel != null && event.keyCode in TV_CURSOR_KEYS) {
+      if (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) {
+        channel.invokeMethod("key", mapOf(
+            "code" to event.keyCode,
+            "down" to (event.action == KeyEvent.ACTION_DOWN),
+            "repeat" to event.repeatCount))
+      }
+      return true
+    }
+    return super.dispatchKeyEvent(event)
   }
 
   /** Pulls the target URL out of an `mrplay://open?url=...` shortcut intent. */
@@ -149,5 +197,17 @@ class MainActivity : FlutterActivity() {
     MediaSessionManager.clearNowPlaying(this)
     MediaSessionManager.release()
     super.onDestroy()
+  }
+
+  companion object {
+    private val TV_CURSOR_KEYS = setOf(
+        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A,
+        KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN,
+        KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
+        // The focused web page would otherwise swallow the remote's Back.
+        KeyEvent.KEYCODE_BACK)
   }
 }
