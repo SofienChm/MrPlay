@@ -22,6 +22,10 @@ class AdConfigService {
   static const String _hubBannerEnabledKey = 'hub_banner_ad_enabled';
   static const String _hubNativeKey = 'hub_native_ad_unit_id';
   static const String _hubNativeEnabledKey = 'hub_native_ad_enabled';
+  static const String _feedNativeKey = 'feed_native_ad_unit_id';
+  static const String _feedNativeEnabledKey = 'feed_native_ad_enabled';
+  static const String _videoTabNativeKey = 'video_tab_native_ad_unit_id';
+  static const String _videoTabNativeEnabledKey = 'video_tab_native_ad_enabled';
   /// Google's test banner unit, handy for debugging (shows a placeholder ad on
   /// any device). Kept for reference; production builds default to
   /// [defaultBannerAdUnitId].
@@ -63,6 +67,23 @@ class AdConfigService {
   /// Master switch for the hub native ad (`hub_native_ad_enabled`).
   final ValueNotifier<bool> hubNativeEnabled = ValueNotifier<bool>(true);
 
+  /// Floating Native Advanced ad unit over the platform feed (browse webview),
+  /// Remote Config `feed_native_ad_unit_id`. Like iOS each placement has its
+  /// own unit; falls back to the hub native unit while the key is blank.
+  final ValueNotifier<String> feedNativeAdUnitId = ValueNotifier<String>('');
+
+  /// Master switch for the feed native ad (`feed_native_ad_enabled`).
+  final ValueNotifier<bool> feedNativeEnabled = ValueNotifier<bool>(true);
+
+  /// Floating Native Advanced ad unit over the expanded video tab, Remote
+  /// Config `video_tab_native_ad_unit_id`. Falls back to the hub native unit
+  /// while the key is blank.
+  final ValueNotifier<String> videoTabNativeAdUnitId =
+      ValueNotifier<String>('');
+
+  /// Master switch for the video tab native ad (`video_tab_native_ad_enabled`).
+  final ValueNotifier<bool> videoTabNativeEnabled = ValueNotifier<bool>(true);
+
   StreamSubscription<RemoteConfigUpdate>? _updatesSub;
 
   /// Fetches remote config and keeps the notifiers in sync with the console.
@@ -81,6 +102,8 @@ class AdConfigService {
         _bannerEnabledKey: true,
         _hubBannerEnabledKey: true,
         _hubNativeEnabledKey: true,
+        _feedNativeEnabledKey: true,
+        _videoTabNativeEnabledKey: true,
       });
       await rc.setConfigSettings(
         RemoteConfigSettings(
@@ -117,14 +140,32 @@ class AdConfigService {
       if (bannerEnabled.value != floatingEnabled) {
         bannerEnabled.value = floatingEnabled;
       }
-      final native = rc.getString(_hubNativeKey).trim();
-      final nativeUnit = native.startsWith('ca-app-pub-') ? native : '';
+      final nativeUnit =
+          _effectiveUnitOf(rc.getString(_hubNativeKey), fallback: '');
       if (hubNativeAdUnitId.value != nativeUnit) {
         hubNativeAdUnitId.value = nativeUnit;
       }
       final nativeEnabled = rc.getBool(_hubNativeEnabledKey);
       if (hubNativeEnabled.value != nativeEnabled) {
         hubNativeEnabled.value = nativeEnabled;
+      }
+      final feedUnit =
+          _effectiveUnitOf(rc.getString(_feedNativeKey), fallback: nativeUnit);
+      if (feedNativeAdUnitId.value != feedUnit) {
+        feedNativeAdUnitId.value = feedUnit;
+      }
+      final feedEnabled = rc.getBool(_feedNativeEnabledKey);
+      if (feedNativeEnabled.value != feedEnabled) {
+        feedNativeEnabled.value = feedEnabled;
+      }
+      final videoTabUnit = _effectiveUnitOf(rc.getString(_videoTabNativeKey),
+          fallback: nativeUnit);
+      if (videoTabNativeAdUnitId.value != videoTabUnit) {
+        videoTabNativeAdUnitId.value = videoTabUnit;
+      }
+      final videoTabEnabled = rc.getBool(_videoTabNativeEnabledKey);
+      if (videoTabNativeEnabled.value != videoTabEnabled) {
+        videoTabNativeEnabled.value = videoTabEnabled;
       }
       final hubEnabled = rc.getBool(_hubBannerEnabledKey);
       if (hubBannerEnabled.value != hubEnabled) {

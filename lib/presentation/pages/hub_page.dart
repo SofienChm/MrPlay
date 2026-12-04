@@ -172,6 +172,7 @@ class _HubPageState extends State<HubPage> {
 
   void _onPlatformTap(PlatformModel platform) {
     AnalyticsService.logPlatformOpened(platform.name);
+    SettingsRepository.setLastPlatformUrl(platform.url);
     MrPlayApp.webViewKey.currentState?.loadUrl(platform.url);
   }
 

@@ -6,6 +6,10 @@ class YouTubeJS {
       // The aggressive video-visibility forcing below is only for the regular
       // YouTube video player; on Music it leaves a stuck overlay over the UI.
       var isMusic = location.hostname.indexOf('music.youtube.com') !== -1;
+      // The video-visibility forcing below rescues iOS's stuck-PiP black video.
+      // On Android's WebView it does the opposite: stripping the <video>'s
+      // inline size every second leaves the player area black.
+      var forceVisible = !isMusic && !/Android/.test(navigator.userAgent);
 
       // After a next/prev navigation the next video autoplays muted (no user
       // gesture). The next/prev handler flags this via sessionStorage; while
@@ -29,13 +33,19 @@ class YouTubeJS {
         document.hasFocus = function() { return true; };
 
         if (!isMusic) {
-          var style = document.createElement('style');
-          // Force the video visible and hide YouTube's "Tap to unmute" prompt —
-          // we unmute programmatically, so the prompt is noise the user should
-          // never see.
-          style.textContent = 'video { visibility: visible !important; opacity: 1 !important; } ' +
-            '.ytp-unmute, .ytp-unmute-widget, .ytp-tap-unmute, [class*="unmute"], [aria-label="Tap to unmute"] { display: none !important; visibility: hidden !important; }';
-          document.head.appendChild(style);
+          // Own try: on Android this runs at document start, before <head>
+          // exists. A throw here used to abort the whole setup below (unmute,
+          // state reports to the app), so videos stayed muted and the mini
+          // bar / notification never appeared.
+          try {
+            var style = document.createElement('style');
+            // Force the video visible and hide YouTube's "Tap to unmute"
+            // prompt — we unmute programmatically, so the prompt is noise the
+            // user should never see.
+            style.textContent = (forceVisible ? 'video { visibility: visible !important; opacity: 1 !important; } ' : '') +
+              '.ytp-unmute, .ytp-unmute-widget, .ytp-tap-unmute, [class*="unmute"], [aria-label="Tap to unmute"] { display: none !important; visibility: hidden !important; }';
+            (document.head || document.documentElement).appendChild(style);
+          } catch (e) {}
         }
 
         var origAdd = EventTarget.prototype.addEventListener;
@@ -79,12 +89,19 @@ class YouTubeJS {
 
         var lastReport = 0;
 
+        // Unmutes through YouTube's player API: clearing `muted` on the
+        // <video> alone gets re-applied by YouTube (its own state stays
+        // "muted"), and the mute button is a toggle that can re-mute.
         function unmute(el) {
           try {
+            var p = (el.closest && el.closest('#movie_player')) ||
+                    document.querySelector('#movie_player');
+            if (p && typeof p.unMute === 'function') {
+              p.unMute();
+              if (p.getVolume && p.getVolume() === 0) p.setVolume(100);
+            }
             el.muted = false;
             if (el.volume === 0) el.volume = 1;
-            var btn = document.querySelector('.ytp-mute-button');
-            if (btn) { try { btn.click(); } catch (e) {} }
           } catch (e) {}
         }
 
@@ -114,7 +131,7 @@ class YouTubeJS {
             // shows the "Tap to unmute" prompt. Unmute immediately so the
             // prompt never appears.
             if (el.muted) unmute(el);
-            if (!isMusic) {
+            if (forceVisible) {
               el.style.setProperty('visibility', 'visible', 'important');
               el.style.setProperty('opacity', '1', 'important');
               el.style.removeProperty('display');
@@ -196,20 +213,22 @@ class YouTubeJS {
         setInterval(function() {
           if (isMusic) return;
           document.querySelectorAll('video').forEach(function(v) {
-            v.style.setProperty('visibility', 'visible', 'important');
-            v.style.setProperty('opacity', '1', 'important');
-            v.style.removeProperty('display');
-            v.style.removeProperty('clip');
-            v.style.removeProperty('clip-path');
-            v.style.removeProperty('width');
-            v.style.removeProperty('height');
-            v.style.setProperty('object-fit', 'contain', 'important');
-            var player = v.closest('#movie_player');
-            if (player) {
-              var poster = player.querySelector('.ytp-cued-thumbnail-overlay, .ytp-poster, .ytp-cued-thumbnail-overlay-image, [class*="thumbnail"][class*="overlay"]');
-              if (poster) poster.style.display = 'none';
-              var pipOverlay = player.querySelector('.ytp-pip-container');
-              if (pipOverlay) pipOverlay.style.display = 'none';
+            if (forceVisible) {
+              v.style.setProperty('visibility', 'visible', 'important');
+              v.style.setProperty('opacity', '1', 'important');
+              v.style.removeProperty('display');
+              v.style.removeProperty('clip');
+              v.style.removeProperty('clip-path');
+              v.style.removeProperty('width');
+              v.style.removeProperty('height');
+              v.style.setProperty('object-fit', 'contain', 'important');
+              var player = v.closest('#movie_player');
+              if (player) {
+                var poster = player.querySelector('.ytp-cued-thumbnail-overlay, .ytp-poster, .ytp-cued-thumbnail-overlay-image, [class*="thumbnail"][class*="overlay"]');
+                if (poster) poster.style.display = 'none';
+                var pipOverlay = player.querySelector('.ytp-pip-container');
+                if (pipOverlay) pipOverlay.style.display = 'none';
+              }
             }
             // Periodic state report: broadcasts position/duration/playing every
             // tick even when `timeupdate`/`play`/`pause` events are throttled
@@ -362,17 +381,39 @@ class YouTubeJS {
 
       var BAR_ID = '__mrplay_player_controls';
 
+      // Icon path data. YouTube enforces Trusted Types, so `innerHTML` throws:
+      // the SVGs are built node by node instead.
       var ICONS = {
-        cc: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/><path d="M10 9.5a2 2 0 0 0-2.5 2.5A2 2 0 0 0 10 14.5"/><path d="M16 9.5a2 2 0 0 0-2.5 2.5 2 2 0 0 0 2.5 2.5"/></svg>',
-        fs: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M8 3H3v5"/><path d="M21 8V3h-5"/><path d="M3 16v5h5"/><path d="M16 21h5v-5"/></svg>'
+        cc: ['M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z',
+             'M10 9.5a2 2 0 0 0-2.5 2.5A2 2 0 0 0 10 14.5',
+             'M16 9.5a2 2 0 0 0-2.5 2.5 2 2 0 0 0 2.5 2.5'],
+        fs: ['M8 3H3v5', 'M21 8V3h-5', 'M3 16v5h5', 'M16 21h5v-5']
       };
+
+      function makeIcon(paths) {
+        var NS = 'http://www.w3.org/2000/svg';
+        var svg = document.createElementNS(NS, 'svg');
+        svg.setAttribute('width', '20');
+        svg.setAttribute('height', '20');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', '#fff');
+        svg.setAttribute('stroke-width', '2');
+        svg.setAttribute('stroke-linecap', 'round');
+        for (var i = 0; i < paths.length; i++) {
+          var p = document.createElementNS(NS, 'path');
+          p.setAttribute('d', paths[i]);
+          svg.appendChild(p);
+        }
+        return svg;
+      }
 
       function makeButton(action, title, icon) {
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.title = title;
         btn.setAttribute('aria-label', title);
-        btn.innerHTML = icon;
+        btn.appendChild(makeIcon(icon));
         btn.style.cssText = 'width:34px;height:34px;border-radius:50%;border:none;background:rgba(0,0,0,0.55);display:flex;align-items:center;justify-content:center;cursor:pointer;margin:0;padding:0;pointer-events:auto;';
         btn.addEventListener('click', function(e) {
           e.preventDefault();

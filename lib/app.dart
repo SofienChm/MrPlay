@@ -84,19 +84,72 @@ class MrPlayApp extends StatefulWidget {
     return state.handleBack();
   }
 
+  /// A backgrounded session older than this is reset when the app resumes.
+  static const Duration _sessionTimeout = Duration(hours: 25);
+
   @override
   State<MrPlayApp> createState() => _MrPlayAppState();
 }
 
-class _MrPlayAppState extends State<MrPlayApp> {
+class _MrPlayAppState extends State<MrPlayApp> with WidgetsBindingObserver {
   StreamSubscription<Uri?>? _widgetClickedSub;
+  DateTime? _pausedAt;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _restoreLastPlatform();
     _initNativeIntegrations();
     _loadAccentAndBackground();
     _checkForUpdate();
+  }
+
+  /// Cold start: reopen the platform the user last chose from the hub, unless
+  /// the app has been left for the session timeout (then stay on the hub).
+  Future<void> _restoreLastPlatform() async {
+    final url = await SettingsRepository.getLastPlatformUrl();
+    final lastActive = await SettingsRepository.getLastActiveAt();
+    if (url == null || url.isEmpty || lastActive == null) return;
+    if (DateTime.now().difference(lastActive) >= MrPlayApp._sessionTimeout) {
+      return;
+    }
+    for (var i = 0; i < 20; i++) {
+      final controller = MrPlayApp.webViewKey.currentState;
+      if (controller != null) {
+        // A widget / app shortcut / shared link already opened something: it
+        // wins.
+        if (!PersistentWebViewState.layerVisible.value) controller.loadUrl(url);
+        return;
+      }
+      await Future.delayed(const Duration(milliseconds: 250));
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.paused:
+        _pausedAt ??= DateTime.now();
+        SettingsRepository.setLastActiveAt(DateTime.now());
+        break;
+      case AppLifecycleState.resumed:
+        final pausedAt = _pausedAt;
+        if (pausedAt != null) {
+          _pausedAt = null;
+          final webView = MrPlayApp.webViewKey.currentState;
+          // Never reset while something is still playing (background audio).
+          if (webView != null &&
+              !webView.isPlaying &&
+              DateTime.now().difference(pausedAt) >=
+                  MrPlayApp._sessionTimeout) {
+            webView.resetToHub();
+          }
+        }
+        break;
+      default:
+        break;
+    }
   }
 
   Future<void> _loadAccentAndBackground() async {
@@ -111,6 +164,7 @@ class _MrPlayAppState extends State<MrPlayApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _widgetClickedSub?.cancel();
     super.dispose();
   }
@@ -315,19 +369,10 @@ class _MrPlayAppState extends State<MrPlayApp> {
                                 final ads = AdConfigService.instance;
                                 return ListenableBuilder(
                                   listenable: Listenable.merge([
-                                    ads.hubNativeAdUnitId,
-                                    ads.hubNativeEnabled,
+                                    ads.feedNativeAdUnitId,
+                                    ads.feedNativeEnabled,
                                   ]),
                                   builder: (context, _) {
-                                    // Old floating banner until a native unit
-                                    // is set in Remote Config.
-                                    if (ads.hubNativeAdUnitId.value.isEmpty ||
-                                        !ads.hubNativeEnabled.value) {
-                                      return UnifiedBannerAdSlot(
-                                        isVisible: state.currentVideo == null ||
-                                            state.isMinimized,
-                                      );
-                                    }
                                     // Shown on the expanded video tab too
                                     // (clear of its right-hand buttons); hidden
                                     // when the tab is collapsed or the full
@@ -336,11 +381,42 @@ class _MrPlayAppState extends State<MrPlayApp> {
                                         ? state.isMinimized
                                         : state.currentVideo != null &&
                                             !state.isMinimized;
-                                    return FloatingNativeAdSlot(
-                                      isVisible: !hide,
-                                      showToken: state.isVideoTab
-                                          ? state.currentVideo?.videoUrl
-                                          : null,
+                                    // Like iOS, feed and video tab each keep
+                                    // their own ad unit (and close/refresh
+                                    // state). The feed keeps the old floating
+                                    // banner until a native unit is set in
+                                    // Remote Config.
+                                    final feedNative = ads.feedNativeAdUnitId
+                                            .value.isNotEmpty &&
+                                        ads.feedNativeEnabled.value;
+                                    return Stack(
+                                      children: [
+                                        if (feedNative)
+                                          FloatingNativeAdSlot(
+                                            unitNotifier:
+                                                ads.feedNativeAdUnitId,
+                                            enabledNotifier:
+                                                ads.feedNativeEnabled,
+                                            isVisible:
+                                                !hide && !state.isVideoTab,
+                                          )
+                                        else
+                                          UnifiedBannerAdSlot(
+                                            isVisible: !state.isVideoTab &&
+                                                (state.currentVideo == null ||
+                                                    state.isMinimized),
+                                          ),
+                                        FloatingNativeAdSlot(
+                                          unitNotifier:
+                                              ads.videoTabNativeAdUnitId,
+                                          enabledNotifier:
+                                              ads.videoTabNativeEnabled,
+                                          isVisible: !hide && state.isVideoTab,
+                                          showToken: state.isVideoTab
+                                              ? state.currentVideo?.videoUrl
+                                              : null,
+                                        ),
+                                      ],
                                     );
                                   },
                                 );

@@ -432,6 +432,12 @@ void _enterBackground() {
     controller.addJavaScriptHandler(
       handlerName: 'videoState',
       callback: (args) {
+        // While the video tab is open it is the only source of truth: the
+        // browse webview behind it can still run YouTube's muted feed
+        // previews, whose play/pause + position reports would otherwise make
+        // the media notification flicker between the two videos.
+        final videoTab = _videoWebViewController;
+        if (videoTab != null && !identical(controller, videoTab)) return;
         if (args.isNotEmpty && args.first is Map) {
           _onVideoState(args.first as Map<String, dynamic>);
         }
@@ -589,13 +595,20 @@ void _enterBackground() {
   void _handleWatchPage(InAppWebViewController controller, String urlStr) {
     if (urlStr.contains('youtube.com')) {
       if (urlStr.contains('/watch')) {
-        Future.delayed(const Duration(milliseconds: 1500), () async {
+        // A few tries: the title can render after the first one, and a later
+        // report only upgrades the "Playing video" placeholder.
+        for (final delayMs in const [1500, 4000, 8000]) {
+          Future.delayed(Duration(milliseconds: delayMs), () async {
           if (!mounted) return;
           await controller.evaluateJavascript(source: '''
             (function() {
-              var titleEl = document.querySelector('h1.title, .slim-video-information-title, .ytp-title, #title h1');
+              var titleEl = document.querySelector('.ytVideoMetadataViewModelTitle, ytm-slim-video-metadata-section-renderer h2, h1.title, .slim-video-information-title, .ytp-title, #title h1');
               var videoId = window.location.search.match(/[?&]v=([^&]+)/);
-              var title = titleEl ? titleEl.textContent.trim().substring(0, 200) : '';
+              var title = titleEl ? titleEl.textContent.trim() : '';
+              // Fallback: the tab title ("<video title> - YouTube").
+              if (!title) title = (document.title || '').replace(/ - YouTube\$/, '').trim();
+              if (title === 'YouTube') title = '';
+              title = title.substring(0, 200);
               if (title && window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
                 window.flutter_inappwebview.callHandler('playerInfo', {
                   id: videoId ? videoId[1] : '',
@@ -607,7 +620,8 @@ void _enterBackground() {
               }
             })();
           ''');
-        });
+          });
+        }
       }
     }
   }
@@ -657,6 +671,16 @@ void _enterBackground() {
               (current.title == 'YouTube video' ||
                   current.title == 'Playing video')) {
             ref.read(playerProvider.notifier).updateMetadata(video);
+            // The notification was created with the placeholder title too.
+            final s = ref.read(playerProvider);
+            MediaControlsService.instance.updateNowPlaying(
+              title: video.title,
+              artist: video.platform.isEmpty ? 'YouTube' : video.platform,
+              position: s.position,
+              duration: s.duration,
+              isPlaying: s.isPlaying,
+              artworkUrl: video.thumbnailUrl,
+            );
           }
         }
       }
@@ -1424,6 +1448,15 @@ void _enterBackground() {
   void _unmuteVideo() {
     _activeController?.evaluateJavascript(source: '''
       (function() {
+        // YouTube keeps its own mute state: unmute through its player API or
+        // it re-mutes the <video>.
+        var p = document.querySelector('#movie_player');
+        if (p && typeof p.unMute === 'function') {
+          try {
+            p.unMute();
+            if (p.getVolume && p.getVolume() === 0) p.setVolume(100);
+          } catch (e) {}
+        }
         var videos = document.querySelectorAll('video');
         for (var i = 0; i < videos.length; i++) {
           var v = videos[i];
@@ -1455,8 +1488,11 @@ void _enterBackground() {
           var v = document.querySelector('#movie_player video') || document.querySelector('video');
           if (!v) return;
           if (v.muted) {
-            var btn = document.querySelector('.ytp-mute-button');
-            if (btn) { try { btn.click(); } catch (e) {} }
+            // Player API, not the mute button: the button is a toggle.
+            var p = document.querySelector('#movie_player');
+            if (p && typeof p.unMute === 'function') {
+              try { p.unMute(); } catch (e) {}
+            }
             v.muted = false;
             if (v.volume === 0) v.volume = 1;
           }
@@ -2362,6 +2398,12 @@ void _enterBackground() {
     }
     layerVisible.value = false;
   }
+
+  /// Public session reset for the app shell (e.g. backgrounded session
+  /// expiry). Returns the user to the hub with all playback torn down.
+  void resetToHub() => _goToHub();
+
+  bool get isPlaying => ref.read(playerProvider).isPlaying;
 
   /// Android system back button. Walks back through the app's layers in a
   /// natural order: collapse the open video tab -> step back within the

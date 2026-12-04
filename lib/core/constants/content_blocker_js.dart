@@ -442,7 +442,10 @@ class ContentBlockerJS {
             _overlay = document.createElement('div');
             _overlay.id = '__mr_ad_mask';
             _overlay.style.cssText = 'position:absolute;top:0;left:0;right:0;bottom:0;background:#000;z-index:99999;transition:opacity 0.35s ease-out;opacity:1;';
-            _overlay.innerHTML = '<div style="position:absolute;top:50%;left:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border:4px solid rgba(255,255,255,0.25);border-top-color:#fff;border-radius:50%;animation:__mrSpin 0.8s linear infinite;"></div>';
+            // No innerHTML: YouTube enforces Trusted Types and it throws.
+            var spinner = document.createElement('div');
+            spinner.style.cssText = 'position:absolute;top:50%;left:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border:4px solid rgba(255,255,255,0.25);border-top-color:#fff;border-radius:50%;animation:__mrSpin 0.8s linear infinite;';
+            _overlay.appendChild(spinner);
             p.appendChild(_overlay);
           } catch (e) {}
         }

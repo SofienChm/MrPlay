@@ -1,21 +1,25 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
-import '../services/ad_config_service.dart';
 
 /// Floating Native Advanced ad shown over the webview (browse page and the
 /// expanded video tab), in the old floating banner's spot. Uses the hub's
-/// `mrplayNative` layout and shares the hub native unit (Remote Config
-/// `hub_native_ad_unit_id` / `hub_native_ad_enabled`). The user can close it;
+/// `mrplayNative` layout; each placement (feed, video tab) passes its own
+/// Remote Config unit and switch ([unitNotifier] / [enabledNotifier]) like the
+/// iOS per-placement units. The user can close it;
 /// it comes back after 5 minutes or on a new video tab ([showToken] changes),
 /// with a fresh ad at most once a minute. The close button takes the top-right
 /// corner (AdChoices is top-left).
 class FloatingNativeAdSlot extends StatefulWidget {
+  final ValueNotifier<String> unitNotifier;
+  final ValueNotifier<bool> enabledNotifier;
   final bool isVisible;
   final Object? showToken;
 
   const FloatingNativeAdSlot({
     super.key,
+    required this.unitNotifier,
+    required this.enabledNotifier,
     required this.isVisible,
     this.showToken,
   });
@@ -47,8 +51,8 @@ class _FloatingNativeAdSlotState extends State<FloatingNativeAdSlot>
   Timer? _dismissTimer;
   static const Duration _dismissDuration = Duration(minutes: 5);
 
-  final _unit = AdConfigService.instance.hubNativeAdUnitId;
-  final _enabled = AdConfigService.instance.hubNativeEnabled;
+  ValueNotifier<String> get _unit => widget.unitNotifier;
+  ValueNotifier<bool> get _enabled => widget.enabledNotifier;
 
   bool get _isActive =>
       widget.isVisible &&
