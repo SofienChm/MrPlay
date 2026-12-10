@@ -10,16 +10,22 @@ import com.google.android.gms.ads.nativead.NativeAd
 import com.google.android.gms.ads.nativead.NativeAdView
 import io.flutter.plugins.googlemobileads.GoogleMobileAdsPlugin
 
-/** Hub-page Native Advanced ad (factoryId `mrplayNative`), same card as iOS. */
-class MrPlayNativeAdFactory(private val context: Context) :
-    GoogleMobileAdsPlugin.NativeAdFactory {
+/**
+ * Native Advanced ad card. [layoutRes] lets the same factory serve a few sizes:
+ * the full hub card (`mrplayNative`, native_ad_hub) and a smaller floating card
+ * for the tabs (`mrplayNativeSmall`, native_ad_floating). Same card as iOS.
+ */
+class MrPlayNativeAdFactory(
+    private val context: Context,
+    private val layoutRes: Int = R.layout.native_ad_hub,
+) : GoogleMobileAdsPlugin.NativeAdFactory {
 
   override fun createNativeAd(
       nativeAd: NativeAd,
       customOptions: MutableMap<String, Any>?
   ): NativeAdView {
     val adView =
-        LayoutInflater.from(context).inflate(R.layout.native_ad_hub, null) as NativeAdView
+        LayoutInflater.from(context).inflate(layoutRes, null) as NativeAdView
 
     val media = adView.findViewById<MediaView>(R.id.native_ad_media)
     val headline = adView.findViewById<TextView>(R.id.native_ad_headline)

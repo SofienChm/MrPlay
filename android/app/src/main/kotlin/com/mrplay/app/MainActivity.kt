@@ -32,6 +32,10 @@ class MainActivity : FlutterActivity() {
     super.configureFlutterEngine(flutterEngine)
     io.flutter.plugins.googlemobileads.GoogleMobileAdsPlugin.registerNativeAdFactory(
         flutterEngine, "mrplayNative", MrPlayNativeAdFactory(this))
+    // Smaller 112dp floating card for the tabs (feed / video tab).
+    io.flutter.plugins.googlemobileads.GoogleMobileAdsPlugin.registerNativeAdFactory(
+        flutterEngine, "mrplayNativeSmall",
+        MrPlayNativeAdFactory(this, R.layout.native_ad_floating))
     val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.mrplay/media")
     mediaChannel = channel
     channel.setMethodCallHandler { call, result ->
@@ -142,6 +146,8 @@ class MainActivity : FlutterActivity() {
   override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
     io.flutter.plugins.googlemobileads.GoogleMobileAdsPlugin.unregisterNativeAdFactory(
         flutterEngine, "mrplayNative")
+    io.flutter.plugins.googlemobileads.GoogleMobileAdsPlugin.unregisterNativeAdFactory(
+        flutterEngine, "mrplayNativeSmall")
     super.cleanUpFlutterEngine(flutterEngine)
   }
 

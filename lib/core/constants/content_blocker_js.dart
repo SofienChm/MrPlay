@@ -1,196 +1,189 @@
 class ContentBlockerJS {
-  /// Strips video-ad placements from YouTube's InnerTube API responses before
-  /// the page consumes them. This is what actually removes pre-roll / mid-roll
-  /// / overlay video ads: the player never receives an ad slot, so it simply
-  /// never shows one. Runs entirely inside the page (no backend, no extra
-  /// network), only touching `youtubei/v1/player`, `youtubei/v1/next` and
-  /// `get_ad_break`.
-  ///
-  /// Three layers so it survives every transport YouTube uses:
-  ///  * embedded response — traps the `ytInitialPlayerResponse` assignment
-  ///    (and the legacy `ytplayer.config.args.raw_player_response` path) made
-  ///    inline during page parse on full loads, scrubbing the initial ad slot
-  ///    before the player reads it (the same coverage the iOS build has);
-  ///  * fetch — clone the response, parse, delete ad keys, hand back a clean
-  ///    Response (content-encoding/length dropped since the body is rebuilt);
-  ///  * XMLHttpRequest — shadow `responseText` with the cleaned JSON.
+  /// Shared blocklist of ad/tracker domains. Used by the DOM-based
+  /// [genericAdBlockerScript] and the network-level [adRequestBlockerScript] so
+  /// the pattern stays in one place. Deliberately excludes googlevideo.com:
+  /// that host also serves real video content, so blocking it would break
+  /// playback.
+  static const String _adBlockedHostsPattern =
+      r'(doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google|amazon-adsystem\.com|adnxs\.com|adform\.net|taboola\.com|outbrain\.com|pubmatic\.com|criteo\.com|rubiconproject\.com|adsrvr\.org|tremorhub\.com|springserve\.com)';
+
+  /// Same-origin YouTube ad endpoints (impression/tracking pings and pagead
+  /// scripts) that no host rule can catch. Matches both relative
+  /// (`/pagead/...`) and absolute (`https://m.youtube.com/pagead/...`) URLs.
+  /// Player/next/browse endpoints are deliberately not listed.
+  static const String _adBlockedPathsPattern =
+      r'(^|youtube\.com)\/(pagead\/|api\/stats\/ads|ptracking)';
+
+  /// Layer 1 — strips ad/mid-roll data out of the player response before the
+  /// player ever reads it. It scrubs the `ytInitialPlayerResponse` assignment
+  /// (plus a legacy `ytplayer` embedded-response trap) and reparses
+  /// `/youtubei/v1/player` responses arriving through `fetch` or
+  /// `XMLHttpRequest`, rebuilding them without ad fields. All parts are wrapped
+  /// so any failure silently falls back to original behavior. On a parse
+  /// failure the untouched original response is returned, never a
+  /// broken/undefined one.
   static const String playerAdsStripperScript = '''
     (function() {
-      if (location.hostname.indexOf('youtube.com') === -1 &&
-          location.hostname.indexOf('youtu.be') === -1) return;
-
-      // player / next deliver the initial ad slots; get_ad_break delivers
-      // mid-roll breaks. Stripping all three keeps the player from ever
-      // receiving an ad slot, so no pre-roll / mid-roll ever plays.
-      var PLAYER_RE = /\\/youtubei\\/v1\\/(player|next|get_ad_break)/;
-
-      var AD_KEYS = [
-        'adPlacements', 'playerAds', 'adSlots', 'adBreakParams',
-        'adBreakHeartbeatParams', 'adParams', 'adLoggingDomain',
-        'adModule', 'adJoiningInfo', 'adPlayheadUpdateParams',
-        'adCuePoints', 'adBreakHeartbeat', 'adSuspendTrigger',
-        'adSkippable', 'adImportantSkip', 'adOverlay', 'adVideoId',
-        'adBudgetState', 'adReactiveSlots', 'adInlineContinuation',
-        'adMessages', 'adExpiryTimeout', 'adBreakInfo', 'adBreakRenderer',
-        'adIntroRenderer', 'adNotice', 'adSkipDenied', 'adPlayerLogging',
-        'adDescriptor', 'adDurationSec', 'adId', 'adFlags', 'adType',
-        'adUnit', 'adStreamUrl', 'adRenderer', 'adOptions', 'adTags',
-        'adTrackingParams', 'adReasons'
-      ];
-
-      function stripAds(node) {
-        if (!node) return false;
-        var changed = false;
-        if (Array.isArray(node)) {
-          for (var i = 0; i < node.length; i++) {
-            if (stripAds(node[i])) changed = true;
-          }
-          return changed;
-        }
-        if (typeof node === 'object') {
-          for (var k in node) {
-            if (!Object.prototype.hasOwnProperty.call(node, k)) continue;
-            if (AD_KEYS.indexOf(k) !== -1) {
-              delete node[k];
-              changed = true;
-              continue;
-            }
-            if (stripAds(node[k])) changed = true;
-          }
-        }
-        return changed;
-      }
-
-      // On full page loads the player response (with its initial ad slot) is
-      // assigned to `ytInitialPlayerResponse` inline during page parse — it
-      // never goes through fetch/XHR, so the overrides below never see it.
-      // Trap the setter (plus the legacy `ytplayer` embedded-response path) so
-      // the slot is scrubbed before the player boots. Matches the iOS build.
+      // Idempotent: re-evaluating on a live page (ad-block toggled back on)
+      // must not stack another fetch/XHR wrapper. `__mrAdBlockOff` is the
+      // runtime off switch flipped from Dart when the toggle is disabled.
+      if (window.__mrStripInstalled) return;
+      window.__mrStripInstalled = true;
       try {
-        var _stored = window.ytInitialPlayerResponse || null;
-        Object.defineProperty(window, 'ytInitialPlayerResponse', {
-          configurable: true,
-          enumerable: true,
-          get: function() { return _stored; },
-          set: function(val) {
-            try {
-              if (val && typeof val === 'object') stripAds(val);
-            } catch (e) {}
-            _stored = val;
-          }
-        });
-      } catch (e) {}
+        var AD_KEYS = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams'];
 
-      try {
-        var _ytpStored = window.ytplayer;
-        Object.defineProperty(window, 'ytplayer', {
-          configurable: true,
-          enumerable: true,
-          get: function() { return _ytpStored; },
-          set: function(v) {
-            try {
-              if (v && v.config && v.config.args &&
-                  typeof v.config.args.raw_player_response === 'string' &&
-                  v.config.args.raw_player_response.indexOf('{') === 0) {
-                var parsed = JSON.parse(v.config.args.raw_player_response);
-                stripAds(parsed);
-                v.config.args.raw_player_response = JSON.stringify(parsed);
-              }
-            } catch (e) {}
-            _ytpStored = v;
-          }
-        });
-      } catch (e) {}
-
-      function cleanText(raw, xhr) {
-        if (raw && xhr && PLAYER_RE.test(xhr.__mrpUrl)) {
+        function stripAds(obj) {
           try {
-            var json = JSON.parse(raw);
-            if (stripAds(json)) return JSON.stringify(json);
+            if (window.__mrAdBlockOff === true) return;
+            if (!obj || typeof obj !== 'object') return;
+            for (var i = 0; i < AD_KEYS.length; i++) {
+              try { delete obj[AD_KEYS[i]]; } catch (e) {}
+            }
+            for (var k in obj) {
+              try {
+                if (typeof obj[k] === 'object') stripAds(obj[k]);
+              } catch (e) {}
+            }
           } catch (e) {}
         }
-        return raw;
-      }
 
-      if (window.fetch) {
-        var origFetch = window.fetch;
-        window.fetch = function(input, init) {
-          var url = (typeof input === 'string')
-              ? input
-              : (input && (input.url || input.href) || '');
-          var result = origFetch.apply(this, arguments);
-          if (!PLAYER_RE.test(url)) return result;
-          return result.then(function(res) {
-            if (!res || !res.ok) return res;
-            return res.clone().text().then(function(text) {
+        // Exposed for scrubExistingPlayerResponseScript (runtime toggle path).
+        try { window.__mrStripAds = stripAds; } catch (e) {}
+
+        // Responses that carry player data (and so ad data). `get_watch` is what
+        // YouTube uses to load the next video during SPA navigation;
+        // `reel_item_watch` is the same for each Short in the Shorts feed.
+        function isPlayerUrl(u) {
+          return u.indexOf('/youtubei/v1/player') !== -1 ||
+                 u.indexOf('/youtubei/v1/get_watch') !== -1 ||
+                 u.indexOf('/youtubei/v1/reel/reel_item_watch') !== -1;
+        }
+
+        try {
+          var _stored = window.ytInitialPlayerResponse || null;
+          Object.defineProperty(window, 'ytInitialPlayerResponse', {
+            configurable: true,
+            enumerable: true,
+            get: function() { return _stored; },
+            set: function(val) {
               try {
-                var json = JSON.parse(text);
-                if (stripAds(json)) {
-                  var headers = new Headers(res.headers);
-                  headers.delete('content-encoding');
-                  headers.delete('content-length');
-                  return new Response(JSON.stringify(json), {
-                    status: res.status,
-                    statusText: res.statusText,
-                    headers: headers
-                  });
+                if (val && typeof val === 'object') stripAds(val);
+              } catch (e) {}
+              _stored = val;
+            }
+          });
+        } catch (e) {}
+
+        var _origFetch = window.fetch;
+        if (typeof _origFetch === 'function') {
+          window.fetch = function() {
+            try {
+              var _target = arguments[0];
+              var _url = typeof _target === 'string' ? _target : (_target && _target.url) || '';
+              if (typeof _url === 'string' && isPlayerUrl(_url) && window.__mrAdBlockOff !== true) {
+                return _origFetch.apply(this, arguments).then(function(resp) {
+                  try {
+                    if (!resp || !resp.clone) return resp;
+                    return resp.clone().text().then(function(body) {
+                      try {
+                        var data = JSON.parse(body);
+                        stripAds(data);
+                        return new Response(JSON.stringify(data), {
+                          status: resp.status,
+                          statusText: resp.statusText,
+                          headers: resp.headers
+                        });
+                      } catch (e) {
+                        return resp;
+                      }
+                    }, function() {
+                      return resp;
+                    });
+                  } catch (e) {
+                    return resp;
+                  }
+                });
+              }
+              return _origFetch.apply(this, arguments);
+            } catch (e) {
+              return _origFetch.apply(this, arguments);
+            }
+          };
+        }
+
+        // Mirror the same strip across the XMLHttpRequest transport: some
+        // YouTube builds fetch the player response via XHR (mostly during SPA
+        // navigation), which the `fetch` override above never sees. The body is
+        // rewritten by shadowing `responseText`/`response` with an own property
+        // so `adPlacements`/`playerAds`/`adSlots` are gone before YouTube's own
+        // code parses the request. `response` is only shadowed for the text
+        // response types, so `responseType` = json callers still get an object.
+        var _xhrOpen = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function(method, url) {
+          try {
+            var _u = (typeof url === 'string')
+                ? url
+                : (url && typeof url.href === 'string') ? url.href : '';
+            this.__mrAdUrl = _u;
+          } catch (e) {
+            this.__mrAdUrl = '';
+          }
+          return _xhrOpen.apply(this, arguments);
+        };
+        var _xhrSend = XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.send = function(body) {
+          var _src = this.__mrAdUrl;
+          if (typeof _src === 'string' && isPlayerUrl(_src) && window.__mrAdBlockOff !== true) {
+            try {
+              var _xhr = this;
+              this.addEventListener('load', function() {
+                try {
+                  var _raw = _xhr.responseText;
+                  if (!_raw) return;
+                  var _data = JSON.parse(_raw);
+                  stripAds(_data);
+                  var _fixed = JSON.stringify(_data);
+                  var _rt = _xhr.responseType;
+                  try {
+                    Object.defineProperty(_xhr, 'responseText', { configurable: true, writable: false, value: _fixed });
+                    if (!_rt || _rt === 'text') {
+                      Object.defineProperty(_xhr, 'response', { configurable: true, writable: false, value: _fixed });
+                    }
+                  } catch (e) {}
+                } catch (e) {}
+              });
+            } catch (e) {}
+          }
+          return _xhrSend.apply(this, arguments);
+        };
+
+        // Best-effort scrub of the legacy embedded player response
+        // (`ytplayer.config.args.raw_player_response`, a JSON string) in case a
+        // page flow assigns it directly without going through
+        // `ytInitialPlayerResponse`. Only catches whole-object assignment.
+        try {
+          var _ytpStored = window.ytplayer;
+          Object.defineProperty(window, 'ytplayer', {
+            configurable: true,
+            enumerable: true,
+            get: function() { return _ytpStored; },
+            set: function(v) {
+              try {
+                if (v && v.config && v.config.args &&
+                    typeof v.config.args.raw_player_response === 'string' &&
+                    v.config.args.raw_player_response.indexOf('{') === 0) {
+                  // stripAds mutates in place and returns nothing, so keep the
+                  // parsed object and stringify that (never `undefined`).
+                  var _prp = JSON.parse(v.config.args.raw_player_response);
+                  stripAds(_prp);
+                  v.config.args.raw_player_response = JSON.stringify(_prp);
                 }
               } catch (e) {}
-              return res;
-            });
-          });
-        };
-      }
-
-      if (XMLHttpRequest && XMLHttpRequest.prototype) {
-        var proto = XMLHttpRequest.prototype;
-        var origOpen = proto.open;
-        proto.open = function(method, url, async, user, pass) {
-          this.__mrpUrl = (url != null) ? String(url) : '';
-          return origOpen.apply(this, arguments);
-        };
-
-        var origTextDesc = Object.getOwnPropertyDescriptor(proto, 'responseText');
-        if (origTextDesc && origTextDesc.get) {
-          Object.defineProperty(proto, 'responseText', {
-            configurable: true,
-            get: function() {
-              var raw;
-              try { raw = origTextDesc.get.call(this); } catch (e) { return null; }
-              return cleanText(raw, this);
+              _ytpStored = v;
             }
           });
-        }
-
-        // responseType === 'json' bypasses responseText: YouTube reads .response
-        // (an already-parsed object) instead, so those ad payloads would leak
-        // through untouched. Patch it too so they are stripped in place before
-        // the player consumes them.
-        var origRespDesc = Object.getOwnPropertyDescriptor(proto, 'response');
-        if (origRespDesc && origRespDesc.get) {
-          Object.defineProperty(proto, 'response', {
-            configurable: true,
-            get: function() {
-              var raw;
-              try { raw = origRespDesc.get.call(this); } catch (e) { return null; }
-              if (raw && this.__mrpUrl && PLAYER_RE.test(this.__mrpUrl)) {
-                if (typeof raw === 'string') {
-                  return cleanText(raw, this);
-                }
-                if (this.responseType === 'json' && typeof raw === 'object') {
-                  stripAds(raw);
-                }
-              }
-              return raw;
-            }
-          });
-        }
-      }
-
-      // Expose the scrubber for the runtime toggle path so an already-loaded
-      // page can be cleaned immediately (see _applyAdBlockRuntime in
-      // persistent_webview.dart).
-      try { window.__mrStripAds = stripAds; } catch (e) {}
+        } catch (e) {}
+      } catch (e) {}
     })();
   ''';
 
@@ -224,17 +217,22 @@ class ContentBlockerJS {
 
   /// Layer 2 — blocks known ad-network request URLs at the network layer.
   /// Overrides `window.fetch` and `XMLHttpRequest.prototype.open` and matches
-  /// against the shared host blocklist. Blocked fetch calls reject (never throw
-  /// synchronously); blocked XHRs are dropped before `send` so no network
-  /// request is made. Only clearly separate ad domains are matched, so
-  /// googlevideo.com (real video CDN) is never touched. This complements the
-  /// native `WebViewAdBlocker` (shouldInterceptRequest), which cannot see
-  /// service-worker, blob, or media-range requests; this JS layer sees every
-  /// request the page itself makes.
+  /// against the shared [_adBlockedHostsPattern]. Blocked fetch calls reject
+  /// (never throw synchronously); blocked XHRs are dropped before `send` so no
+  /// network request is made. Only clearly separate ad domains are matched, so
+  /// googlevideo.com (real video CDN) is never touched.
   static const String adRequestBlockerScript = '''
     (function() {
+      if (window.__mrReqBlockInstalled) return;
+      window.__mrReqBlockInstalled = true;
       try {
-        var BLOCKED_HOSTS = /(doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|adservice\\.google|amazon-adsystem\\.com|adnxs\\.com|adform\\.net|taboola\\.com|outbrain\\.com|pubmatic\\.com|criteo\\.com|rubiconproject\\.com|adsrvr\\.org|tremorhub\\.com|springserve\\.com)/i;
+        var BLOCKED_HOSTS = /$_adBlockedHostsPattern/i;
+        var BLOCKED_PATHS = /$_adBlockedPathsPattern/i;
+
+        function isBlocked(u) {
+          if (window.__mrAdBlockOff === true) return false;
+          return BLOCKED_HOSTS.test(u) || BLOCKED_PATHS.test(u);
+        }
 
         var _origFetch = window.fetch;
         if (typeof _origFetch === 'function') {
@@ -242,7 +240,7 @@ class ContentBlockerJS {
             try {
               var _target = arguments[0];
               var _url = typeof _target === 'string' ? _target : (_target && _target.url) || '';
-              if (typeof _url === 'string' && BLOCKED_HOSTS.test(_url)) {
+              if (typeof _url === 'string' && isBlocked(_url)) {
                 return Promise.reject(new TypeError('Blocked by MrPlay'));
               }
               return _origFetch.apply(this, arguments);
@@ -256,7 +254,7 @@ class ContentBlockerJS {
         var _xhrSend = XMLHttpRequest.prototype.send;
         XMLHttpRequest.prototype.open = function(method, url) {
           try {
-            this.__mrAdBlocked = !!(url && BLOCKED_HOSTS.test('' + url));
+            this.__mrAdBlocked = !!(url && isBlocked('' + url));
           } catch (e) {
             this.__mrAdBlocked = false;
           }
@@ -265,7 +263,16 @@ class ContentBlockerJS {
         XMLHttpRequest.prototype.send = function() {
           try {
             if (this.__mrAdBlocked) {
-              this.responseText = '';
+              // Fail the request like a network error instead of leaving it
+              // pending forever: player code awaiting it would otherwise hang
+              // (an ad that never resolves blocks the real video).
+              var _blockedXhr = this;
+              setTimeout(function() {
+                try {
+                  _blockedXhr.dispatchEvent(new ProgressEvent('error'));
+                  _blockedXhr.dispatchEvent(new ProgressEvent('loadend'));
+                } catch (e) {}
+              }, 0);
               return;
             }
           } catch (e) {}
@@ -277,7 +284,9 @@ class ContentBlockerJS {
 
   static const String genericAdBlockerScript = '''
     (function() {
-      var BLOCKED_HOSTS = /(doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|adservice\\.google|amazon-adsystem\\.com|adnxs\\.com|adform\\.net|taboola\\.com|outbrain\\.com|pubmatic\\.com|criteo\\.com|rubiconproject\\.com|adsrvr\\.org|tremorhub\\.com|springserve\\.com)/i;
+      if (window.__mrDomBlockInstalled) return;
+      window.__mrDomBlockInstalled = true;
+      var BLOCKED_HOSTS = /$_adBlockedHostsPattern/i;
 
       var SELECTORS = [
         '[data-ad-slot]',
@@ -309,10 +318,15 @@ class ContentBlockerJS {
         'ytd-banner-promo-renderer',
         'ytd-ad-slot-renderer',
         'ytd-in-feed-ad-layout-renderer',
+        'ytm-promoted-sparkles-web-renderer',
         'ytm-promoted-video-renderer',
         'ytm-display-ad-renderer',
+        'ytm-ad-slot-renderer',
+        'ytm-in-feed-ad-layout-renderer',
+        'ytm-video-masthead-ad-renderer',
+        'ytm-companion-slot',
         'ytm-companion-ad-renderer',
-        'ytm-ad-overlay',
+        'ad-slot-renderer',
         '.video-ads',
         '.ytp-ad-module',
         '.ytp-ad-overlay-container',
@@ -342,68 +356,71 @@ class ContentBlockerJS {
         } catch (e) {}
       }
 
+      var SELECTOR = SELECTORS.join(',');
+
       function blockAds() {
         try {
-          SELECTORS.forEach(function(sel) {
-            document.querySelectorAll(sel).forEach(hide);
-          });
+          if (window.__mrAdBlockOff === true) return;
+          document.querySelectorAll(SELECTOR).forEach(hide);
           hideAdIframes();
         } catch (e) {}
       }
 
       blockAds();
-
-      // Debounced re-scan: YouTube Music (and other heavy SPAs) mutate the DOM
-      // constantly, and running the full selector sweep on every mutation
-      // requestAnimationFrame would otherwise choke the main thread. At most one
-      // blockAds() pass runs per animation frame, throttled to every 250ms.
-      var blockScheduled = false;
-      var lastBlockAt = 0;
-      function requestBlock() {
-        if (blockScheduled) return;
-        blockScheduled = true;
+      // One pass per frame no matter how many mutation batches arrive (YouTube
+      // mutates constantly); the old code queued a full pass per batch.
+      var _blockScheduled = false;
+      new MutationObserver(function() {
+        if (_blockScheduled) return;
+        _blockScheduled = true;
         requestAnimationFrame(function() {
-          blockScheduled = false;
-          var now = Date.now();
-          if (now - lastBlockAt < 250) return;
-          lastBlockAt = now;
+          _blockScheduled = false;
           blockAds();
         });
-      }
+      }).observe(document.documentElement, { childList: true, subtree: true });
 
-      new MutationObserver(requestBlock)
-        .observe(document.documentElement, { childList: true, subtree: true });
-
-      // Auto-skip skippable ads as soon as the skip button shows up. Anything
-      // that still manages to play is handled by [adFallbackSkipScript]: a
-      // masked, muted, duration-guarded instant skip that watches
-      // `.html5-video-player` for the `ad-showing` class (the same approach as
-      // the iOS build, which is why no ad ever becomes visible there).
       setInterval(function() {
-        var btn = document.querySelector('.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button, .ytm-skip-ad-button');
-        if (btn) { try { btn.click(); } catch (e) {} }
-      }, 300);
+        if (window.__mrAdBlockOff === true) return;
+        var btn =document.querySelector('.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern');
+        if (btn) btn.click();
+      }, 500);
     })();
   ''';
 
   /// Layer 3 — masked instant-skip safety net. Acts only on a *live* re-check
-  /// of `ad-showing`/`ad-interrupting` on the player container
-  /// (`.html5-video-player`, where YouTube actually puts the class), prefers a
-  /// real skip-button click, and only jumps `currentTime` when the ad survives a
-  /// two-phase confirmation (~250ms + ~350ms apart) AND is a sane short duration
-  /// (<= 600s, matching the iOS build), so a real video can never be cut off.
-  /// While an ad plays it is
-  /// covered by a black mask + spinner and muted, so even an ad served from
-  /// googlevideo.com (which no network blocker can block — it also carries the
-  /// real video) is invisible and silent. Ad presence drives the flow via a
-  /// MutationObserver on the player's class attribute; the only interval is the
-  /// unmute safety net. Everything is inside one outer try/catch: any failure
-  /// simply means no ad-blocking that session, never broken playback. Ported
-  /// from the iOS build and hardened with the two-phase confirmation.
+  /// of `ad-showing`, prefers a real skip-button click, and jumps `currentTime`
+  /// to end the ad. Safety comes from the synchronous `ad-showing` re-check
+  /// (YouTube never flags real content as an ad) plus a 180s cap, so unskippable
+  /// pre-rolls get cut without risking real videos. Ad presence
+  /// drives the flow via a MutationObserver on the player's class attribute;
+  /// the only interval is the unmute safety net. Everything is inside one outer
+  /// try/catch: any failure simply means no ad-blocking that session, never
+  /// broken playback.
   static const String adFallbackSkipScript = '''
     (function() {
+      if (window.__mrFallbackInstalled) return;
+      window.__mrFallbackInstalled = true;
       try {
-        var _state = { weMuted: false };
+        // `mutedEls`: every element muted for an ad. The page can hold more than
+        // one <video>, so restoring only the "active" one could leave the real
+        // video muted (it surfaced on the next play after a pause).
+        var _state = { weMuted: false, lastAdAt: 0, mutedEls: [] };
+
+        function _restoreMuted() {
+          var els = _state.mutedEls;
+          _state.mutedEls = [];
+          _state.weMuted = false;
+          for (var i = 0; i < els.length; i++) {
+            try { if (els[i].muted) els[i].muted = false; } catch (e) {}
+          }
+        }
+
+        // True when a muted video right after an ad should be restored: either
+        // we muted it, or an ad was live a moment ago (our state can be lost
+        // when YouTube rebuilds the player between videos).
+        function _shouldRestoreMute() {
+          return _state.weMuted || (_state.lastAdAt > 0 && Date.now() - _state.lastAdAt < 15000);
+        }
 
         function _player() {
           return document.querySelector('.html5-video-player');
@@ -419,13 +436,13 @@ class ContentBlockerJS {
 
         function _adShowing() {
           var p = _player();
-          return !!(p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting')));
+          return !!(p && p.classList.contains('ad-showing'));
         }
 
         var _overlay = null;
         var _maskStyleAdded = false;
-        var _adSince = null;
-        var _jumpPending = false;
+        var _adStart = 0;
+        var _maskDisabled = false;
 
         function _ensureMask() {
           try {
@@ -472,14 +489,20 @@ class ContentBlockerJS {
             if (!video) return;
             video.muted = true;
             _state.weMuted = true;
+            if (_state.mutedEls.indexOf(video) === -1) _state.mutedEls.push(video);
             if (!video.__mrAdVolBound) {
               video.__mrAdVolBound = true;
               try {
                 video.addEventListener('volumechange', function() {
                   try {
-                    if (!video.muted && _adShowing()) {
+                    // Only defend the mute *we* applied for this ad
+                    // (_state.weMuted). An unmute that happened before any ad
+                    // was seen — the app's own unmute of a muted next video,
+                    // YouTube's autoplay-unmute — must not be fought and then
+                    // left stuck muted because our safety net only restores
+                    // mutes we set.
+                    if (_state.weMuted && !video.muted && _adShowing()) {
                       video.muted = true;
-                      _state.weMuted = true;
                     }
                   } catch (e) {}
                 });
@@ -490,64 +513,57 @@ class ContentBlockerJS {
 
         function _handle() {
           try {
-            var ads = _adShowing();
-            if (!ads) {
-              _adSince = null;
+            // Ad-block switched off at runtime: behave as "no ad" so any mute
+            // or mask we applied is undone and nothing is skipped.
+            if (window.__mrAdBlockOff === true || !_adShowing()) {
+              _adStart = 0;
+              _maskDisabled = false;
               _clearMask();
-              if (_state.weMuted) {
-                var v = _video();
-                if (v) {
-                  _state.weMuted = false;
-                  v.muted = false;
-                }
-              }
+              if (_state.weMuted) _restoreMuted();
               return;
             }
 
-            if (!_adSince) _adSince = Date.now();
-            _ensureMask();
+            _state.lastAdAt = Date.now();
+            if (_adStart === 0) _adStart = Date.now();
+            // Stuck-ad watchdog: if an ad stays "showing" but never resolves —
+            // its duration never becomes finite, usually because the ad's own
+            // network requests were blocked — stop rendering our fake loader so
+            // the user sees the real player state instead of an endless spinner
+            // over the next video. The skip/jump below keeps retrying on every
+            // watchdog tick, so a late-appearing duration still gets skipped.
+            if (!_maskDisabled && Date.now() - _adStart > 5000) {
+              _maskDisabled = true;
+              _clearMask();
+            }
+            if (!_maskDisabled) _ensureMask();
             _muteForAd(_video());
 
-            // Re-verify live ad state synchronously right before any action.
+            // Re-verify live ad state synchronously right before any skip/jump.
             var p = _player();
             var v = _video();
-            if (!p || !_adShowing()) return;
+            if (!p || !p.classList.contains('ad-showing')) return;
 
             var btn = p.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button') ||
                       document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
             if (btn) {
-              if (_adShowing()) {
+              if (p.classList.contains('ad-showing')) {
                 try { btn.click(); } catch (e) {}
               }
               return;
             }
 
-            // Unskippable ad: schedule a two-phase, re-verified masked jump so a
-            // stale/flickering `ad-showing` class on real content never survives
-            // both confirmations. The first phase requires the ad to have been
-            // continuously shown for >= 250ms; the second re-checks live state,
-            // skip button, and the duration guard (<= 600s, matching the iOS
-            // build and well under any real video) ~350ms later before
-            // committing the jump.
-            if (v && ads && Date.now() - _adSince >= 250 && !_jumpPending) {
-              _jumpPending = true;
-              setTimeout(function() {
-                try {
-                  _jumpPending = false;
-                  if (!_adShowing()) return;
-                  var btn2 = _player().querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button') ||
-                             document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
-                  if (btn2) {
-                    if (_adShowing()) { try { btn2.click(); } catch (e) {} }
-                    return;
-                  }
-                  var v2 = _video();
-                  var d = v2 ? v2.duration : NaN;
-                  if (v2 && _adShowing() && typeof d === 'number' && isFinite(d) && d > 0 && d <= 600) {
-                    v2.currentTime = d;
-                  }
-                } catch (e) {}
-              }, 350);
+            // Unskippable ad: masked jump. `ad-showing` was re-checked
+            // synchronously right above, and at this moment the element's
+            // duration is the *ad's*, never the real video's (YouTube never
+            // flags real content as an ad). Ending the ad pod via currentTime
+            // is therefore safe, and the 180s cap still guards against a stale
+            // `ad-showing` class right as the real video loads (ads are short;
+            // longer ones are skippable and take the button path above).
+            if (v && p.classList.contains('ad-showing')) {
+              var d = v.duration;
+              if (typeof d === 'number' && isFinite(d) && d > 0 && d <= 180) {
+                v.currentTime = d;
+              }
             }
           } catch (e) {}
         }
@@ -566,29 +582,41 @@ class ContentBlockerJS {
 
         function _bootstrap() {
           try {
-            if (_player()) { _attach(); return; }
-            var docObs = new MutationObserver(function() {
+            if (_player()) _attach();
+            // Stays connected: YouTube replaces the player element on SPA
+            // navigation, and a watcher bound to the old one would never see
+            // the next video's ads. _attach() is a no-op for an element that
+            // already has its watcher, so this only acts on a fresh player.
+            new MutationObserver(function() {
               try {
-                if (_player()) {
-                  try { docObs.disconnect(); } catch (e) {}
-                  _attach();
-                }
+                var p = _player();
+                if (p && !p.__mrAdWatcher) _attach();
               } catch (e) {}
-            });
-            docObs.observe(document.documentElement, { childList: true, subtree: true });
+            }).observe(document.documentElement, { childList: true, subtree: true });
           } catch (e) {}
         }
 
         _bootstrap();
 
-        // Unmute safety net only. Catches any case where Layer 3 muted for an
-        // ad and then lost track of state: if muted, no ad is live, and the
-        // mute was ours, unmute.
+        // Watchdog: while an ad is showing, re-run the handler every tick so a
+        // stuck ad eventually un-masks and a late-appearing duration still gets
+        // skipped (the MutationObserver only fires on class changes, which a
+        // stuck ad never makes). When no ad is live, fall back to the unmute
+        // safety net: a mute that was ours but lost track of state gets undone.
         setInterval(function() {
           try {
+            _attach();
+            if (_adShowing()) {
+              _handle();
+              return;
+            }
+            if (_state.mutedEls.length > 0) {
+              _restoreMuted();
+              return;
+            }
             var v = _video();
             if (!v) return;
-            if (v.muted === true && !_adShowing() && _state.weMuted) {
+            if (v.muted === true && !_adShowing() && _shouldRestoreMute()) {
               _state.weMuted = false;
               v.muted = false;
             }

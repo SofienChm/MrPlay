@@ -1,7 +1,7 @@
 name: mrplay
 description: "Multi-platform video hub with background audio"
 publish_to: 'none'
-version: 1.0.4+9
+version: 1.0.4+12
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -26,6 +26,12 @@ dependencies:
   flutter_riverpod: ^2.5.1
   cached_network_image: ^3.3.1
   google_mobile_ads: ^5.1.0
+  # AdMob mediation adapters (match iOS): Liftoff/Vungle + Meta/Audience Network.
+  # Cross-platform plugins — these pull the Vungle & Meta Gradle adapters into
+  # the Android build automatically. Mediation groups are configured per ad unit
+  # in the AdMob console.
+  gma_mediation_liftoffmonetize: ^1.1.0
+  gma_mediation_meta: ^1.1.0
   audioplayers: ^6.1.0
   home_widget: 0.7.0+1
   receive_sharing_intent: ^1.7.2

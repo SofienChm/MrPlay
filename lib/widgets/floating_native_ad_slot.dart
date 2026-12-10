@@ -33,7 +33,7 @@ class _FloatingNativeAdSlotState extends State<FloatingNativeAdSlot>
   static const Duration _initialRetryDelay = Duration(seconds: 30);
   static const Duration _maxRetryDelay = Duration(minutes: 5);
   static const Duration _minRefreshInterval = Duration(seconds: 60);
-  static const double _adHeight = 136;
+  static const double _adHeight = 112;
   static const double _maxAdWidth = 320;
   // Left gutter + the video tab's right-hand button column (16 + 40 + gap).
   static const double _reservedWidth = 16 + 64 + _closeOverhang;
@@ -132,7 +132,7 @@ class _FloatingNativeAdSlotState extends State<FloatingNativeAdSlot>
     _loadingAd = NativeAd(
       adUnitId: unitId,
       request: const AdRequest(),
-      factoryId: 'mrplayNative',
+      factoryId: 'mrplayNativeSmall',
       // AdChoices goes top-left so the close button can take the top-right.
       nativeAdOptions: NativeAdOptions(
         adChoicesPlacement: AdChoicesPlacement.topLeftCorner,
