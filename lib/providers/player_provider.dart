@@ -132,8 +132,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
     );
   }
 
-  void updateMetadata(Video video) =>
-      state = state.copyWith(currentVideo: video);
+  void updateMetadata(Video video) {
+    final previousUrl = state.currentVideo?.videoUrl ?? video.videoUrl;
+    state = state.copyWith(currentVideo: video);
+    RecentActivityService.instance.updateVideo(previousUrl, video);
+  }
 
   void pause() => state = state.copyWith(isPlaying: false);
 

@@ -73,6 +73,19 @@ class RecentActivityService {
     await _persist(entries);
   }
 
+  /// Replaces the placeholder title ("YouTube video") recorded when the
+  /// video opened with the real one once the page reports it.
+  Future<void> updateVideo(String previousUrl, Video video) async {
+    if (video.title.isEmpty) return;
+    final entries = List<Map<String, dynamic>>.of(await load());
+    final i = entries.indexWhere(
+        (e) => e['url'] == previousUrl || e['url'] == video.videoUrl);
+    if (i < 0 || entries[i]['title'] == video.title) return;
+    entries[i]['title'] = video.title;
+    if (video.videoUrl.isNotEmpty) entries[i]['url'] = video.videoUrl;
+    await _persist(entries);
+  }
+
   Future<void> clear() async {
     await _persist(const []);
   }
