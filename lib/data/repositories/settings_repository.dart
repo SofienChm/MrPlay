@@ -48,16 +48,18 @@ class SettingsRepository {
         _lastActiveAtKey, DateTime.now().millisecondsSinceEpoch);
   }
 
-  /// When the app was last left (or a platform last chosen).
+  /// When a platform was last chosen from the hub.
   static Future<DateTime?> getLastActiveAt() async {
     final prefs = await _prefs;
     final ms = prefs.getInt(_lastActiveAtKey);
     return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
   }
 
-  static Future<void> setLastActiveAt(DateTime time) async {
+  /// Forgets the chosen platform once its session has expired.
+  static Future<void> clearLastPlatform() async {
     final prefs = await _prefs;
-    await prefs.setInt(_lastActiveAtKey, time.millisecondsSinceEpoch);
+    await prefs.remove(_lastPlatformUrlKey);
+    await prefs.remove(_lastActiveAtKey);
   }
 
   static Future<bool> getAdBlockEnabled() async {

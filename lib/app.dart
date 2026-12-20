@@ -34,7 +34,8 @@ class MrPlayApp extends StatefulWidget {
   static final ValueNotifier<bool> fullscreenOnRotationNotifier =
       ValueNotifier(true);
 
-  /// A backgrounded session older than this is reset when the app resumes.
+  /// A platform chosen from the hub longer ago than this sends the app back
+  /// to the hub (counted from the choice, not from the last app open).
   static const Duration _sessionTimeout = Duration(hours: 25);
 
   @override
@@ -43,7 +44,6 @@ class MrPlayApp extends StatefulWidget {
 
 class _MrPlayAppState extends State<MrPlayApp> with WidgetsBindingObserver {
   StreamSubscription<Uri?>? _widgetClickedSub;
-  DateTime? _pausedAt;
 
   @override
   void initState() {
@@ -61,6 +61,7 @@ class _MrPlayAppState extends State<MrPlayApp> with WidgetsBindingObserver {
     final lastActive = await SettingsRepository.getLastActiveAt();
     if (url == null || url.isEmpty || lastActive == null) return;
     if (DateTime.now().difference(lastActive) >= MrPlayApp._sessionTimeout) {
+      await SettingsRepository.clearLastPlatform();
       return;
     }
     for (var i = 0; i < 20; i++) {
@@ -71,6 +72,19 @@ class _MrPlayAppState extends State<MrPlayApp> with WidgetsBindingObserver {
         return;
       }
       await Future.delayed(const Duration(milliseconds: 250));
+    }
+  }
+
+  Future<void> _resetIfSessionExpired() async {
+    final chosenAt = await SettingsRepository.getLastActiveAt();
+    if (chosenAt == null ||
+        DateTime.now().difference(chosenAt) < MrPlayApp._sessionTimeout) {
+      return;
+    }
+    await SettingsRepository.clearLastPlatform();
+    final webView = MrPlayApp.webViewKey.currentState;
+    if (webView != null && !PersistentWebViewState.hubVisible.value) {
+      webView.resetToHub();
     }
   }
 
@@ -93,22 +107,8 @@ class _MrPlayAppState extends State<MrPlayApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     switch (state) {
-      case AppLifecycleState.paused:
-        _pausedAt ??= DateTime.now();
-        SettingsRepository.setLastActiveAt(DateTime.now());
-        break;
       case AppLifecycleState.resumed:
-        final pausedAt = _pausedAt;
-        if (pausedAt != null) {
-          _pausedAt = null;
-          final webView = MrPlayApp.webViewKey.currentState;
-          // Never reset while something is still playing (background audio).
-          if (webView != null &&
-              !webView.isPlaying &&
-              DateTime.now().difference(pausedAt) >= MrPlayApp._sessionTimeout) {
-            webView.resetToHub();
-          }
-        }
+        _resetIfSessionExpired();
         break;
       default:
         break;

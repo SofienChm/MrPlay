@@ -133,9 +133,19 @@ class PlayerNotifier extends Notifier<PlayerState> {
   }
 
   void updateMetadata(Video video) {
-    final previousUrl = state.currentVideo?.videoUrl ?? video.videoUrl;
+    final previous = state.currentVideo;
     state = state.copyWith(currentVideo: video);
-    RecentActivityService.instance.updateVideo(previousUrl, video);
+    // A different video (related / next in the tab) gets its own history
+    // entry; the same video (or its placeholder) only upgrades the title.
+    final sameVideo = previous != null &&
+        (previous.id == video.id ||
+            previous.title == 'YouTube video' ||
+            previous.title == 'Playing video');
+    if (!sameVideo) {
+      RecentActivityService.instance.recordVideo(video);
+    } else {
+      RecentActivityService.instance.updateVideo(previous.videoUrl, video);
+    }
   }
 
   void pause() => state = state.copyWith(isPlaying: false);

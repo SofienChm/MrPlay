@@ -51,7 +51,23 @@ class RecentActivityService {
     }
   }
 
-  Future<void> recordVideo(Video video) async {
+  // Placeholder titles used until the page reports the real one.
+  static const Set<String> _placeholderTitles = {
+    'YouTube video',
+    'Playing video',
+  };
+
+  // Runs history writes one at a time so a title update never reads the
+  // list before the entry it updates has been saved.
+  Future<void> _pending = Future.value();
+
+  Future<void> _serial(Future<void> Function() op) =>
+      _pending = _pending.then((_) => op()).catchError(
+          (Object e) => debugPrint('[MrPlay] history write failed: $e'));
+
+  Future<void> recordVideo(Video video) => _serial(() => _recordVideo(video));
+
+  Future<void> _recordVideo(Video video) async {
     // "Enable Watch History" off means nothing is recorded.
     if (!await SettingsRepository.getHistoryEnabled()) return;
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -75,8 +91,13 @@ class RecentActivityService {
 
   /// Replaces the placeholder title ("YouTube video") recorded when the
   /// video opened with the real one once the page reports it.
-  Future<void> updateVideo(String previousUrl, Video video) async {
-    if (video.title.isEmpty) return;
+  Future<void> updateVideo(String previousUrl, Video video) =>
+      _serial(() => _updateVideo(previousUrl, video));
+
+  Future<void> _updateVideo(String previousUrl, Video video) async {
+    if (video.title.isEmpty || _placeholderTitles.contains(video.title)) {
+      return;
+    }
     final entries = List<Map<String, dynamic>>.of(await load());
     final i = entries.indexWhere(
         (e) => e['url'] == previousUrl || e['url'] == video.videoUrl);
