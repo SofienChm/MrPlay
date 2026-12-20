@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -1819,209 +1820,224 @@ class PersistentWebViewState extends ConsumerState<PersistentWebView>
     }
   }
 
-  void _showOptionsModal() {
+  void _showOptionsModal(double anchorBottom) {
     final video = ref.read(playerProvider).currentVideo;
-    showModalBottomSheet(
+    showGeneralDialog(
       context: context,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black54,
-      isScrollControlled: true,
-      builder: (sheetContext) {
-        final maxHeight = MediaQuery.of(sheetContext).size.height * 0.85;
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Container(
-            decoration: const BoxDecoration(
-              color: Color(0xFF1C1C1E),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-            ),
-            constraints: BoxConstraints(maxHeight: maxHeight),
-            child: SafeArea(
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      margin: const EdgeInsets.only(top: 12),
-                      width: 36,
-                      height: 4,
+      barrierDismissible: true,
+      barrierLabel: 'Options',
+      barrierColor: Colors.black26,
+      transitionDuration: const Duration(milliseconds: 220),
+      transitionBuilder: (_, anim, __, child) {
+        final curved =
+            CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween(begin: 0.85, end: 1.0).animate(curved),
+            alignment: Alignment.bottomRight,
+            child: child,
+          ),
+        );
+      },
+      pageBuilder: (sheetContext, _, __) {
+        final media = MediaQuery.of(sheetContext);
+        final maxHeight =
+            media.size.height - media.padding.top - anchorBottom - 16;
+        // Glass popup anchored on the "..." button, growing up and left.
+        return Stack(
+          children: [
+            Positioned(
+              right: 12,
+              bottom: anchorBottom,
+              child: Material(
+                type: MaterialType.transparency,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(28),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+                    child: Container(
+                      width: 270,
+                      constraints: BoxConstraints(maxHeight: maxHeight),
                       decoration: BoxDecoration(
-                        color: Colors.white24,
-                        borderRadius: BorderRadius.circular(2),
+                        color: const Color(0xFF3A3A3C).withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(28),
+                        border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.12)),
+                      ),
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _SheetMenuItem(
+                              icon: Icons.ios_share,
+                              label: 'Share',
+                              onTap: () {
+                                var shareUrl = video?.videoUrl ?? '';
+                                if (shareUrl.isEmpty &&
+                                    video != null &&
+                                    video.id.isNotEmpty) {
+                                  shareUrl =
+                                      'https://www.youtube.com/watch?v=${video.id}';
+                                }
+                                if (shareUrl.isEmpty) shareUrl = _currentUrl ?? '';
+                                final shareTitle = video?.title ?? 'MrPlay Video';
+                                // iPad presents the share sheet as a popover and requires
+                                // a source rect, otherwise it silently drops the sheet.
+                                final origin = _sharePositionOrigin();
+                                Navigator.pop(sheetContext);
+                                // Defer Share.share until the bottom sheet's dismiss
+                                // animation completes. iOS silently drops a share sheet
+                                // presented on a controller mid-dismiss, which is why the
+                                // button appeared to do nothing.
+                                if (shareUrl.isNotEmpty) {
+                                  Future.delayed(const Duration(milliseconds: 400), () {
+                                    Share.share(
+                                      shareUrl,
+                                      subject: shareTitle,
+                                      sharePositionOrigin: origin,
+                                    );
+                                  });
+                                }
+                              },
+                            ),
+                            _SheetMenuItem(
+                              icon: Icons.bookmark_border,
+                              label: 'Add to Bookmarks',
+                              onTap: () async {
+                                Navigator.pop(sheetContext);
+                                if (video == null) return;
+                                final already =
+                                    await WatchLaterRepository.isQueued(video.id);
+                                if (already) {
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                          content: Text('Already in bookmarks'),
+                                          duration: Duration(seconds: 1)),
+                                    );
+                                  }
+                                  return;
+                                }
+                                await WatchLaterRepository.add(FavoriteVideo(
+                                  id: video.id,
+                                  title: video.title,
+                                  channel: video.platform.isEmpty
+                                      ? 'YouTube'
+                                      : video.platform,
+                                  thumbnailUrl: video.thumbnailUrl,
+                                  platformUrl: video.videoUrl,
+                                  addedAt: DateTime.now(),
+                                ));
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                        content: Text('Added to bookmarks'),
+                                        duration: Duration(seconds: 1)),
+                                  );
+                                }
+                              },
+                            ),
+                            _SheetMenuItem(
+                              icon: Icons.playlist_add_rounded,
+                              label: 'Add to Playlist',
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                if (video == null) return;
+                                _showAddToPlaylistSheet(video);
+                              },
+                            ),
+                            const _MenuGroupDivider(),
+                            _SheetMenuItem(
+                              icon: Icons.picture_in_picture_alt,
+                              label: 'Picture in Picture',
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                togglePictureInPicture();
+                              },
+                            ),
+                            _SheetMenuItem(
+                              icon: Icons.airplay,
+                              label: 'AirPlay',
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                _activeController?.evaluateJavascript(source: '''
+                                (function(){
+                                  var v=document.querySelector('video');
+                                  if(v&&v.webkitShowPlaybackTargetPicker)
+                                    v.webkitShowPlaybackTargetPicker();
+                                })();
+                              ''');
+                              },
+                            ),
+                            _SheetMenuItem(
+                              icon: Icons.bedtime_outlined,
+                              label: 'Sleep Timer',
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                Future.delayed(const Duration(milliseconds: 400), () {
+                                  if (mounted) showSleepTimerSheet(context);
+                                });
+                              },
+                            ),
+                            const _MenuGroupDivider(),
+                            _SheetMenuItem(
+                              icon: Icons.menu_book_outlined,
+                              label: 'Bookmarks',
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                      builder: (_) => const FavoritesPage()),
+                                );
+                              },
+                            ),
+                            _SheetMenuItem(
+                              icon: Icons.settings_outlined,
+                              label: 'Settings',
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                      builder: (_) => const SettingsPage()),
+                                );
+                              },
+                            ),
+                            const _MenuGroupDivider(),
+                            _SheetMenuItem(
+                              icon: Icons.file_upload_outlined,
+                              label: 'Export Data',
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                DataExportService.instance.exportToJson();
+                              },
+                            ),
+                            _SheetMenuItem(
+                              icon: Icons.file_download_outlined,
+                              label: 'Import Data',
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                          'Share a .json or .csv file to MrPlay to import'),
+                                      duration: Duration(seconds: 3),
+                                    ),
+                                  );
+                                }
+                              },
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    _SheetMenuItem(
-                      icon: Icons.picture_in_picture_alt,
-                      label: 'Picture in Picture',
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        togglePictureInPicture();
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1, indent: 56),
-                    _SheetMenuItem(
-                      icon: Icons.playlist_add,
-                      label: 'Add to Playlist',
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        if (video == null) return;
-                        _showAddToPlaylistSheet(video);
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1, indent: 56),
-                    _SheetMenuItem(
-                      icon: Icons.bookmark_border,
-                      label: 'Add to Bookmarks',
-                      onTap: () async {
-                        Navigator.pop(sheetContext);
-                        if (video == null) return;
-                        final already =
-                            await WatchLaterRepository.isQueued(video.id);
-                        if (already) {
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content: Text('Already in bookmarks'),
-                                  duration: Duration(seconds: 1)),
-                            );
-                          }
-                          return;
-                        }
-                        await WatchLaterRepository.add(FavoriteVideo(
-                          id: video.id,
-                          title: video.title,
-                          channel: video.platform.isEmpty
-                              ? 'YouTube'
-                              : video.platform,
-                          thumbnailUrl: video.thumbnailUrl,
-                          platformUrl: video.videoUrl,
-                          addedAt: DateTime.now(),
-                        ));
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                                content: Text('Added to bookmarks'),
-                                duration: Duration(seconds: 1)),
-                          );
-                        }
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1, indent: 56),
-                    _SheetMenuItem(
-                      icon: Icons.bookmarks,
-                      label: 'View Bookmarks',
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                              builder: (_) => const FavoritesPage()),
-                        );
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1, indent: 56),
-                    _SheetMenuItem(
-                      icon: Icons.bedtime,
-                      label: 'Sleep Timer',
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        Future.delayed(const Duration(milliseconds: 400), () {
-                          if (mounted) showSleepTimerSheet(context);
-                        });
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1, indent: 56),
-                    _SheetMenuItem(
-                      icon: Icons.airplay,
-                      label: 'AirPlay',
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        _activeController?.evaluateJavascript(source: '''
-                        (function(){
-                          var v=document.querySelector('video');
-                          if(v&&v.webkitShowPlaybackTargetPicker)
-                            v.webkitShowPlaybackTargetPicker();
-                        })();
-                      ''');
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1, indent: 56),
-                    _SheetMenuItem(
-                      icon: Icons.share,
-                      label: 'Share Link',
-                      onTap: () {
-                        var shareUrl = video?.videoUrl ?? '';
-                        if (shareUrl.isEmpty &&
-                            video != null &&
-                            video.id.isNotEmpty) {
-                          shareUrl =
-                              'https://www.youtube.com/watch?v=${video.id}';
-                        }
-                        if (shareUrl.isEmpty) shareUrl = _currentUrl ?? '';
-                        final shareTitle = video?.title ?? 'MrPlay Video';
-                        // iPad presents the share sheet as a popover and requires
-                        // a source rect, otherwise it silently drops the sheet.
-                        final origin = _sharePositionOrigin();
-                        Navigator.pop(sheetContext);
-                        // Defer Share.share until the bottom sheet's dismiss
-                        // animation completes. iOS silently drops a share sheet
-                        // presented on a controller mid-dismiss, which is why the
-                        // button appeared to do nothing.
-                        if (shareUrl.isNotEmpty) {
-                          Future.delayed(const Duration(milliseconds: 400), () {
-                            Share.share(
-                              shareUrl,
-                              subject: shareTitle,
-                              sharePositionOrigin: origin,
-                            );
-                          });
-                        }
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1, indent: 56),
-                    _SheetMenuItem(
-                      icon: Icons.settings,
-                      label: 'Settings',
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                              builder: (_) => const SettingsPage()),
-                        );
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1, indent: 56),
-                    _SheetMenuItem(
-                      icon: Icons.file_upload_outlined,
-                      label: 'Export Data',
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        DataExportService.instance.exportToJson();
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1, indent: 56),
-                    _SheetMenuItem(
-                      icon: Icons.file_download_outlined,
-                      label: 'Import Data',
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                  'Share a .json or .csv file to MrPlay to import'),
-                              duration: Duration(seconds: 3),
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
+          ],
         );
       },
     );
@@ -3000,13 +3016,15 @@ class PersistentWebViewState extends ConsumerState<PersistentWebView>
     // The collapsed video tab is a 64px Flutter mini bar sitting at the same
     // height as YouTube's bottom nav (52 + home indicator). When it's visible,
     // lift the bottom-right floating buttons so they sit exactly above that
-    // bar instead of overlapping it.
+    // bar instead of overlapping it. Otherwise they stack fully above the
+    // floating native ad (bottom 100 + 148 tall incl. its close button) so
+    // the ad never sits beside navigation controls (AdMob placement policy).
     final bottomPadding = MediaQuery.of(context).padding.bottom;
     const double bottomNavHeight = 52;
     const double miniBarHeight = 64;
     final double buttonsBottomBase = videoTabCollapsed
         ? bottomNavHeight + bottomPadding + miniBarHeight + 12
-        : 80;
+        : 264;
 
     return Stack(
       children: [
@@ -3288,66 +3306,29 @@ class PersistentWebViewState extends ConsumerState<PersistentWebView>
             ),
           ),
         Positioned(
-          bottom: buttonsBottomBase + 126,
-          right: 16,
-          child: GestureDetector(
-            onTap: _showOptionsModal,
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: const Color(0xFF2D2D2D).withValues(alpha: 0.75),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: const Icon(Icons.more_horiz,
-                  color: Colors.white, size: 24),
-            ),
+          bottom: buttonsBottomBase + 2 * (_sideButtonSize + _sideButtonGap),
+          right: 12,
+          child: _RoundSideButton(
+            icon: Icons.more_horiz,
+            onTap: () => _showOptionsModal(buttonsBottomBase +
+                2 * (_sideButtonSize + _sideButtonGap) +
+                _sideButtonSize),
           ),
         ),
         Positioned(
-          bottom: buttonsBottomBase + 84,
-          right: 16,
-          child: GestureDetector(
-            onTap: showMiniPlayer,
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: const Color(0xFF2D2D2D).withValues(alpha: 0.75),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: const Icon(Icons.play_circle_outline,
-                  color: Colors.white, size: 24),
-            ),
-          ),
-        ),
-        Positioned(
-          bottom: buttonsBottomBase + 42,
-          right: 16,
-          child: GestureDetector(
+          bottom: buttonsBottomBase + _sideButtonSize + _sideButtonGap,
+          right: 12,
+          child: _RoundSideButton(
+            icon: Icons.picture_in_picture_alt,
             onTap: togglePictureInPicture,
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: const Color(0xFF2D2D2D).withValues(alpha: 0.75),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: const Icon(Icons.picture_in_picture_alt,
-                  color: Colors.white, size: 24),
-            ),
           ),
         ),
         Positioned(
           bottom: buttonsBottomBase,
-          right: 16,
-          child: GestureDetector(
+          right: 12,
+          child: _RoundSideButton(
+            icon: Icons.arrow_forward_rounded,
             onTap: _goToHub,
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: const Color(0xFF2D2D2D).withValues(alpha: 0.75),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: const Icon(Icons.close, color: Colors.white, size: 24),
-            ),
           ),
         ),
       ],
@@ -3434,25 +3415,66 @@ class _SheetMenuItem extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 11),
         child: Row(
           children: [
-            Icon(icon, color: Colors.white70, size: 22),
+            Icon(icon, color: Colors.white, size: 22),
             const SizedBox(width: 16),
             Expanded(
               child: Text(
                 label,
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w500,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w400,
                 ),
               ),
             ),
-            const Icon(Icons.chevron_right, color: Colors.white24, size: 20),
           ],
         ),
       ),
+    );
+  }
+}
+
+const double _sideButtonSize = 46;
+const double _sideButtonGap = 10;
+
+/// Round dark button of the right-hand stack (menu / PiP / back to hub).
+class _RoundSideButton extends StatelessWidget {
+  const _RoundSideButton({required this.icon, required this.onTap});
+
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: _sideButtonSize,
+        height: _sideButtonSize,
+        decoration: BoxDecoration(
+          color: const Color(0xFF2D2D2D).withValues(alpha: 0.9),
+          shape: BoxShape.circle,
+        ),
+        child: Icon(icon, color: Colors.white, size: 24),
+      ),
+    );
+  }
+}
+
+class _MenuGroupDivider extends StatelessWidget {
+  const _MenuGroupDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Divider(
+      color: Colors.white.withValues(alpha: 0.15),
+      height: 12,
+      thickness: 0.5,
+      indent: 22,
+      endIndent: 22,
     );
   }
 }

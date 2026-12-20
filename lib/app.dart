@@ -219,7 +219,7 @@ class _MrPlayAppState extends State<MrPlayApp> with WidgetsBindingObserver {
                 Positioned(
                   left: 0,
                   right: 0,
-                  bottom: 80,
+                  bottom: 100,
                   child: Consumer(
                     builder: (context, ref, _) {
                       final state = ref.watch(playerProvider);
