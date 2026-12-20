@@ -63,15 +63,22 @@ class _FloatingNativeAdSlotState extends State<FloatingNativeAdSlot>
   @override
   void didUpdateWidget(FloatingNativeAdSlot oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.showToken != null && widget.showToken != oldWidget.showToken) {
+    final newVideo =
+        widget.showToken != null && widget.showToken != oldWidget.showToken;
+    if (newVideo) {
       // A new video tab: show the ad again even if it was closed.
       _isDismissed = false;
       _dismissTimer?.cancel();
     }
-    if (_isActive) {
-      _loadIfNeeded();
-    } else {
+    if (!_isActive) {
       _retryTimer?.cancel();
+      return;
+    }
+    // The parent rebuilds on every player tick (about once a second); only a
+    // real change may request an ad, otherwise a no-fill would re-request
+    // every second and skip the retry backoff.
+    if (newVideo || widget.isVisible != oldWidget.isVisible) {
+      _loadIfNeeded();
     }
   }
 
@@ -95,6 +102,7 @@ class _FloatingNativeAdSlotState extends State<FloatingNativeAdSlot>
 
   void _loadAd() {
     if (!_isActive || _loadingAd != null) return;
+    _retryTimer?.cancel();
     final unitId = widget.adUnitId;
     _loadingAd = NativeAd(
       adUnitId: unitId,
