@@ -7,6 +7,7 @@ import '../../data/models/platform_model.dart';
 import '../../data/repositories/custom_bookmarks_repository.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../services/siri_shortcuts_service.dart';
+import '../../services/update_check_service.dart';
 import '../widgets/platform_card.dart';
 import '../pages/search_page.dart';
 import 'favorites_page.dart';
@@ -63,6 +64,9 @@ class _HubPageState extends State<HubPage> {
     _searchController.addListener(_syncSearchFromController);
     _loadCustomBookmarks();
     _loadDefaultPlatform();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) UpdateCheckService.checkAndPrompt(context);
+    });
   }
 
   Future<void> _loadCustomBookmarks() async {
