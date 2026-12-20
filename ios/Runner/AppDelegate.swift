@@ -310,13 +310,13 @@ import google_mobile_ads
 /// Compact native ad layout for the hub: 120x120 media view on the left,
 /// headline / body / call-to-action on the right.
 class MrPlayNativeAdFactory: NSObject, FLTNativeAdFactory {
-  func createNativeAd(_ nativeAd: GADNativeAd, customOptions: [AnyHashable: Any]? = nil) -> GADNativeAdView? {
-    let adView = GADNativeAdView()
+  func createNativeAd(_ nativeAd: NativeAd, customOptions: [AnyHashable: Any]? = nil) -> NativeAdView? {
+    let adView = NativeAdView()
     adView.backgroundColor = UIColor(red: 0.176, green: 0.176, blue: 0.176, alpha: 1)
     adView.layer.cornerRadius = 12
     adView.clipsToBounds = true
 
-    let media = GADMediaView()
+    let media = MediaView()
     media.translatesAutoresizingMaskIntoConstraints = false
     media.contentMode = .scaleAspectFill
     media.clipsToBounds = true
