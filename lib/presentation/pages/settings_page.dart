@@ -23,7 +23,7 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   String _themeMode = 'system';
-  String _defaultPlatform = 'YouTube';
+  String _defaultPlatform = SettingsRepository.defaultPlatform;
   int _accent = SettingsRepository.defaultAccentColor;
   int _hubBackground = SettingsRepository.defaultHubBackground;
   bool _disposed = false;
@@ -262,7 +262,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (_disposed || !mounted) return;
     setState(() {
       _themeMode = 'system';
-      _defaultPlatform = 'YouTube';
+      _defaultPlatform = SettingsRepository.defaultPlatform;
       _accent = SettingsRepository.defaultAccentColor;
       _hubBackground = SettingsRepository.defaultHubBackground;
     });

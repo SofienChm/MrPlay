@@ -41,7 +41,7 @@ object MediaSessionManager {
     private set
 
   private var foregroundStarted = false
-  private var backgroundAudioEnabled = true
+  private var backgroundAudioEnabled = false
   private var lastTitle: String? = null
   private var lastArtist: String? = null
   private var lastDuration: Long = -1L
@@ -110,7 +110,7 @@ object MediaSessionManager {
     session?.release()
     session = null
     foregroundStarted = false
-    backgroundAudioEnabled = true
+    backgroundAudioEnabled = false
   }
 
   fun isPlaying(): Boolean =

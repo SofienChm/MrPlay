@@ -13,6 +13,9 @@ class SettingsRepository {
   static const String _historyKey = 'history_enabled';
   static const String _fullscreenOnRotationKey = 'fullscreen_on_rotation';
 
+  /// Hub platform shown first until the user picks another in Settings.
+  static const String defaultPlatform = 'DailyMotion';
+
   /// Default accent color (red), matches the first choice in the picker.
   static const int defaultAccentColor = 0xFFF44336;
 
@@ -35,7 +38,7 @@ class SettingsRepository {
 
   static Future<String> getDefaultPlatform() async {
     final prefs = await _prefs;
-    return prefs.getString(_defaultPlatformKey) ?? 'YouTube';
+    return prefs.getString(_defaultPlatformKey) ?? defaultPlatform;
   }
 
   static Future<void> setDefaultPlatform(String name) async {
@@ -100,11 +103,11 @@ class SettingsRepository {
     await prefs.setInt(_hubBackgroundKey, index);
   }
 
-  /// "Block ads & trackers" toggle. On by default: ads are removed without the
-/// user touching anything. Mirror of the iOS setting.
+  /// "Block ads & trackers" toggle. Off by default: the user opts in from
+  /// Settings → Toggles.
   static Future<bool> getAdBlockEnabled() async {
     final prefs = await _prefs;
-    return prefs.getBool(_adBlockKey) ?? true;
+    return prefs.getBool(_adBlockKey) ?? false;
   }
 
   static Future<void> setAdBlockEnabled(bool enabled) async {
@@ -112,11 +115,11 @@ class SettingsRepository {
     await prefs.setBool(_adBlockKey, enabled);
   }
 
-  /// "Background audio" toggle. On by default: audio keeps playing when the
-  /// app is backgrounded. Mirror of the iOS setting.
+  /// "Background play" toggle. Off by default: the user opts in to keep
+  /// audio playing when the app is backgrounded.
   static Future<bool> getBackgroundAudioEnabled() async {
     final prefs = await _prefs;
-    return prefs.getBool(_backgroundAudioKey) ?? true;
+    return prefs.getBool(_backgroundAudioKey) ?? false;
   }
 
   static Future<void> setBackgroundAudioEnabled(bool enabled) async {

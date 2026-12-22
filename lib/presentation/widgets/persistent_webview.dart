@@ -72,19 +72,19 @@ class PersistentWebViewState extends ConsumerState<PersistentWebView>
   // clear this so they are not fought.
   bool _backgroundResumeAllowed = false;
   // "Block ads & trackers" toggle (Settings → Privacy & Security → Toggles).
-  // On by default; gates both the JS content blockers and the network-level
+  // Off by default (opt-in); gates both the JS content blockers and the network-level
   // WebViewAdBlocker.
-  bool _adBlockEnabled = true;
+  bool _adBlockEnabled = false;
   // Groups the ad-block user scripts so they can be added/removed at runtime
   // when the "Block ads & trackers" toggle is flipped (no app restart).
   static const String _adBlockScriptGroup = 'mrplay_adblock';
   // EasyList/EasyPrivacy cosmetic stylesheet. Its own group so a list refresh
   // can swap it without touching the other ad-block scripts.
   static const String _filterScriptGroup = 'mrplay_filters';
-  // "Background audio" toggle. On by default: audio keeps playing when the
-  // app is backgrounded. Gates the WebView background-audio settings,
+  // "Background play" toggle. Off by default (opt-in): when on, audio keeps
+  // playing when the app is backgrounded. Gates the WebView background-audio settings,
   // auto-resume after system-forced pauses, and the native foreground service.
-  bool _backgroundAudioEnabled = true;
+  bool _backgroundAudioEnabled = false;
   bool _userPausedInBackground = false;
   int _lastNowPlayingMs = 0;
   bool? _lastReportedPlaying;

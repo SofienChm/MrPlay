@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../../core/constants/platform_constants.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/hub_backgrounds.dart';
@@ -8,9 +7,7 @@ import '../../data/models/platform_model.dart';
 import '../../data/repositories/custom_bookmarks_repository.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../services/analytics_service.dart';
-import '../../services/ad_config_service.dart';
 import '../../widgets/native_ad_slot.dart';
-import '../../widgets/unified_banner_ad_slot.dart';
 import '../widgets/platform_card.dart';
 import '../pages/search_page.dart';
 import 'favorites_page.dart';
@@ -32,7 +29,7 @@ class _HubPageState extends State<HubPage> {
   List<CustomBookmark> _customBookmarks = [];
   List<PlatformModel> _filteredPlatforms = PlatformConstants.platforms;
   bool _showResults = false;
-  String _defaultPlatform = 'YouTube';
+  String _defaultPlatform = SettingsRepository.defaultPlatform;
 
   List<PlatformModel> get _allPlatforms {
     final bookmarks = _customBookmarks
@@ -51,12 +48,10 @@ class _HubPageState extends State<HubPage> {
     platforms.sort(
       (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
     );
-    if (_defaultPlatform != 'YouTube') {
-      final idx = platforms.indexWhere((p) => p.name == _defaultPlatform);
-      if (idx > 0) {
-        final def = platforms.removeAt(idx);
-        platforms.insert(0, def);
-      }
+    final idx = platforms.indexWhere((p) => p.name == _defaultPlatform);
+    if (idx > 0) {
+      final def = platforms.removeAt(idx);
+      platforms.insert(0, def);
     }
     return platforms;
   }
@@ -287,31 +282,6 @@ class _HubPageState extends State<HubPage> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                // Like iOS the hub only carries the native ad; the banner
-                // stays as a fallback until a native unit is set remotely.
-                ValueListenableBuilder<String>(
-                  valueListenable: AdConfigService.instance.hubNativeAdUnitId,
-                  builder: (context, nativeUnit, _) =>
-                      ValueListenableBuilder<bool>(
-                    valueListenable: AdConfigService.instance.hubNativeEnabled,
-                    builder: (context, nativeEnabled, _) {
-                      if (nativeUnit.isNotEmpty && nativeEnabled) {
-                        return const SizedBox.shrink();
-                      }
-                      return Center(
-                        child: UnifiedBannerAdSlot(
-                          adSize: AdSize.banner,
-                          alignment: Alignment.center,
-                          showDismissButton: false,
-                          adUnitNotifier:
-                              AdConfigService.instance.hubBannerAdUnitId,
-                          enabledNotifier:
-                              AdConfigService.instance.hubBannerEnabled,
-                        ),
-                      );
-                    },
-                  ),
-                ),
                 const SizedBox(height: 8),
                 Expanded(
                   child: _showResults && _filteredPlatforms.isEmpty

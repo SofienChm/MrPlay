@@ -15,8 +15,8 @@ class TogglesPage extends StatefulWidget {
 }
 
 class _TogglesPageState extends State<TogglesPage> {
-  bool _adBlockEnabled = true;
-  bool _backgroundAudioEnabled = true;
+  bool _adBlockEnabled = false;
+  bool _backgroundAudioEnabled = false;
   bool _fullscreenOnRotation = true;
   bool _historyEnabled = true;
   bool _disposed = false;
@@ -113,7 +113,7 @@ class _TogglesPageState extends State<TogglesPage> {
             leading: const Icon(Icons.block),
             title: const Text('Block ads & trackers'),
             subtitle: const Text(
-                'On by default. Blocks ads and trackers on every website '
+                'Off by default. Blocks ads and trackers on every website '
                 'using the EasyList & EasyPrivacy filter lists.'),
             trailing: Switch(
               value: _adBlockEnabled,
