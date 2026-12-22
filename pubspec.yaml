@@ -1,7 +1,7 @@
 name: mrplay
 description: "Multi-platform video hub with background audio"
 publish_to: 'none'
-version: 1.0.4+12
+version: 1.0.4+16
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -56,3 +56,4 @@ flutter:
     - assets/icons/
     - assets/images/
     - assets/audio/
+    - assets/filters/

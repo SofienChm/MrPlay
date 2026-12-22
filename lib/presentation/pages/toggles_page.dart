@@ -113,8 +113,8 @@ class _TogglesPageState extends State<TogglesPage> {
             leading: const Icon(Icons.block),
             title: const Text('Block ads & trackers'),
             subtitle: const Text(
-                'On by default. Removes ads when enabled. Takes effect on the '
-                'next video you play.'),
+                'On by default. Blocks ads and trackers on every website '
+                'using the EasyList & EasyPrivacy filter lists.'),
             trailing: Switch(
               value: _adBlockEnabled,
               onChanged: (value) => _changeAdBlock(value),
@@ -122,8 +122,10 @@ class _TogglesPageState extends State<TogglesPage> {
           ),
           ListTile(
             leading: const Icon(Icons.audiotrack_outlined),
-            title: const Text('Background audio'),
-            subtitle: const Text('Keep playing when app is in background'),
+            title: const Text('Background play'),
+            subtitle: const Text(
+                'Keep audio and video from any website playing when you '
+                'leave the app or lock the screen'),
             trailing: Switch(
               value: _backgroundAudioEnabled,
               onChanged: (value) => _changeBackgroundAudio(value),

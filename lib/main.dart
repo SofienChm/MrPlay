@@ -14,6 +14,7 @@ import 'data/models/playlist.dart';
 import 'data/repositories/settings_repository.dart';
 import 'services/ad_config_service.dart';
 import 'services/firebase_apps.dart';
+import 'services/filter_list_service.dart';
 
 /// Runs the Google UMP consent flow. Shows the consent form only when required
 /// (EEA/UK users); never blocks app start on failure.
@@ -54,6 +55,8 @@ Future<void> _gatherConsent() async {
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // EasyList/EasyPrivacy parse off the main isolate; never blocks startup.
+  unawaited(FilterListService.instance.init());
 
   final session = await AudioSession.instance;
   // iOS needs a dedicated AVAudioSession so the WebView keeps playing audio

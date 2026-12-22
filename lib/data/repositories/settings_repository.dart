@@ -5,6 +5,7 @@ class SettingsRepository {
   static const String _defaultPlatformKey = 'default_platform';
   static const String _lastPlatformUrlKey = 'last_platform_url';
   static const String _lastActiveAtKey = 'last_active_at';
+  static const String _platformChosenAtKey = 'platform_chosen_at';
   static const String _accentColorKey = 'accent_color';
   static const String _hubBackgroundKey = 'hub_background';
   static const String _adBlockKey = 'ad_block_enabled';
@@ -47,23 +48,36 @@ class SettingsRepository {
     return prefs.getString(_lastPlatformUrlKey);
   }
 
+  /// How long the platform chosen on the hub is reopened at launch, counted
+  /// from the first choice (leaving or reopening the app does not extend it).
+  static const Duration platformSessionWindow = Duration(hours: 25);
+
+  /// Saves the platform chosen on the hub. The session window starts on the
+  /// first choice only: picking again while it is still open keeps its start.
   static Future<void> setLastPlatformUrl(String url) async {
     final prefs = await _prefs;
     await prefs.setString(_lastPlatformUrlKey, url);
-    await prefs.setInt(
-        _lastActiveAtKey, DateTime.now().millisecondsSinceEpoch);
+    if (!await isPlatformSessionActive()) {
+      await prefs.setInt(
+          _platformChosenAtKey, DateTime.now().millisecondsSinceEpoch);
+    }
   }
 
-  /// When the app was last left (or a platform last chosen).
-  static Future<DateTime?> getLastActiveAt() async {
+  /// When the current session window started (first platform choice).
+  /// Falls back to the legacy "last active" time for installs that predate
+  /// the window key.
+  static Future<DateTime?> getPlatformChosenAt() async {
     final prefs = await _prefs;
-    final ms = prefs.getInt(_lastActiveAtKey);
+    final ms = prefs.getInt(_platformChosenAtKey) ??
+        prefs.getInt(_lastActiveAtKey);
     return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
   }
 
-  static Future<void> setLastActiveAt(DateTime time) async {
-    final prefs = await _prefs;
-    await prefs.setInt(_lastActiveAtKey, time.millisecondsSinceEpoch);
+  /// Whether the platform chosen on the hub is still within its window.
+  static Future<bool> isPlatformSessionActive() async {
+    final chosenAt = await getPlatformChosenAt();
+    return chosenAt != null &&
+        DateTime.now().difference(chosenAt) < platformSessionWindow;
   }
 
   static Future<int> getAccentColor() async {
@@ -138,6 +152,7 @@ class SettingsRepository {
     await prefs.remove(_defaultPlatformKey);
     await prefs.remove(_lastPlatformUrlKey);
     await prefs.remove(_lastActiveAtKey);
+    await prefs.remove(_platformChosenAtKey);
     await prefs.remove(_accentColorKey);
     await prefs.remove(_hubBackgroundKey);
     await prefs.remove(_adBlockKey);

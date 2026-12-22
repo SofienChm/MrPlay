@@ -84,9 +84,6 @@ class MrPlayApp extends StatefulWidget {
     return state.handleBack();
   }
 
-  /// A backgrounded session older than this is reset when the app resumes.
-  static const Duration _sessionTimeout = Duration(hours: 25);
-
   @override
   State<MrPlayApp> createState() => _MrPlayAppState();
 }
@@ -105,15 +102,13 @@ class _MrPlayAppState extends State<MrPlayApp> with WidgetsBindingObserver {
     _checkForUpdate();
   }
 
-  /// Cold start: reopen the platform the user last chose from the hub, unless
-  /// the app has been left for the session timeout (then stay on the hub).
+  /// Cold start: reopen the platform the user last chose from the hub while
+  /// its session window (25h from the first choice) is open; after that the
+  /// app starts on the hub until a platform is chosen again.
   Future<void> _restoreLastPlatform() async {
     final url = await SettingsRepository.getLastPlatformUrl();
-    final lastActive = await SettingsRepository.getLastActiveAt();
-    if (url == null || url.isEmpty || lastActive == null) return;
-    if (DateTime.now().difference(lastActive) >= MrPlayApp._sessionTimeout) {
-      return;
-    }
+    if (url == null || url.isEmpty) return;
+    if (!await SettingsRepository.isPlatformSessionActive()) return;
     for (var i = 0; i < 20; i++) {
       final controller = MrPlayApp.webViewKey.currentState;
       if (controller != null) {
@@ -131,25 +126,31 @@ class _MrPlayAppState extends State<MrPlayApp> with WidgetsBindingObserver {
     switch (state) {
       case AppLifecycleState.paused:
         _pausedAt ??= DateTime.now();
-        SettingsRepository.setLastActiveAt(DateTime.now());
         break;
       case AppLifecycleState.resumed:
         final pausedAt = _pausedAt;
         if (pausedAt != null) {
           _pausedAt = null;
-          final webView = MrPlayApp.webViewKey.currentState;
-          // Never reset while something is still playing (background audio).
-          if (webView != null &&
-              !webView.isPlaying &&
-              DateTime.now().difference(pausedAt) >=
-                  MrPlayApp._sessionTimeout) {
-            webView.resetToHub();
-          }
+          _resetToHubIfExpired(pausedAt);
         }
         break;
       default:
         break;
     }
+  }
+
+  /// Warm resume: back to the hub once the platform session window (25h from
+  /// the first choice) has closed, or after 25h in the background for content
+  /// not opened from the hub. Never while something is still playing.
+  Future<void> _resetToHubIfExpired(DateTime pausedAt) async {
+    final chosenAt = await SettingsRepository.getPlatformChosenAt();
+    final windowClosed = chosenAt != null &&
+        !await SettingsRepository.isPlatformSessionActive();
+    final longAway = DateTime.now().difference(pausedAt) >=
+        SettingsRepository.platformSessionWindow;
+    if (!windowClosed && !longAway) return;
+    final webView = MrPlayApp.webViewKey.currentState;
+    if (webView != null && !webView.isPlaying) webView.resetToHub();
   }
 
   Future<void> _loadAccentAndBackground() async {

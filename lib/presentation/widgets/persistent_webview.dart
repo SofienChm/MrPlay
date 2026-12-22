@@ -17,6 +17,7 @@ import '../../services/media_controls_service.dart';
 import '../../services/picture_in_picture_service.dart';
 import '../../services/playback_stats_service.dart';
 import '../../services/data_export_service.dart';
+import '../../services/filter_list_service.dart';
 import '../../data/repositories/queue_repository.dart';
 import '../../data/repositories/watch_later_repository.dart';
 import '../../data/repositories/settings_repository.dart';
@@ -77,6 +78,9 @@ class PersistentWebViewState extends ConsumerState<PersistentWebView>
   // Groups the ad-block user scripts so they can be added/removed at runtime
   // when the "Block ads & trackers" toggle is flipped (no app restart).
   static const String _adBlockScriptGroup = 'mrplay_adblock';
+  // EasyList/EasyPrivacy cosmetic stylesheet. Its own group so a list refresh
+  // can swap it without touching the other ad-block scripts.
+  static const String _filterScriptGroup = 'mrplay_filters';
   // "Background audio" toggle. On by default: audio keeps playing when the
   // app is backgrounded. Gates the WebView background-audio settings,
   // auto-resume after system-forced pauses, and the native foreground service.
@@ -145,6 +149,7 @@ class PersistentWebViewState extends ConsumerState<PersistentWebView>
     _subscribeToAudioInterruptions();
     _subscribeToBecomingNoisy();
     _loadToggleSettings();
+    FilterListService.instance.revision.addListener(_onFilterListsUpdated);
   }
 
   /// Reads the "Block ads & trackers" and "Background audio" preferences.
@@ -236,6 +241,64 @@ class PersistentWebViewState extends ConsumerState<PersistentWebView>
         debugPrint('[MrPlay] apply ad-block runtime failed: $e');
       }
     }
+    await _applyFilterCosmetics();
+  }
+
+  /// The filter lists finished parsing (or were refreshed): swap the
+  /// cosmetic stylesheet on the live webviews.
+  void _onFilterListsUpdated() {
+    if (_adBlockEnabled) _applyFilterCosmetics();
+  }
+
+  /// Installs (or removes, when ad blocking is off) the EasyList cosmetic
+  /// user script on both webviews and applies it to the current pages.
+  Future<void> _applyFilterCosmetics() async {
+    final generic = FilterListService.instance.genericCosmeticScript();
+    for (final controller in [_webViewController, _videoWebViewController]) {
+      if (controller == null) continue;
+      try {
+        await controller.removeUserScriptsByGroupName(
+          groupName: _filterScriptGroup,
+        );
+        if (!_adBlockEnabled || generic == null) continue;
+        await controller.addUserScript(
+          userScript: UserScript(
+            source: generic,
+            injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+            groupName: _filterScriptGroup,
+          ),
+        );
+        await controller.evaluateJavascript(source: generic);
+        await _applySiteCosmetics(controller, (await controller.getUrl())?.toString());
+      } catch (e) {
+        debugPrint('[MrPlay] apply filter cosmetics failed: $e');
+      }
+    }
+  }
+
+  /// Applies the site-specific EasyList element-hiding rules for [url].
+  Future<void> _applySiteCosmetics(
+      InAppWebViewController controller, String? url) async {
+    if (!_adBlockEnabled) return;
+    final script = FilterListService.instance.siteCosmeticScript(url);
+    if (script == null) return;
+    try {
+      await controller.evaluateJavascript(source: script);
+    } catch (_) {}
+  }
+
+  /// Initial user script for the EasyList cosmetic stylesheet (empty until
+  /// the lists are parsed; [_applyFilterCosmetics] adds it then).
+  List<UserScript> _filterUserScripts() {
+    final generic = FilterListService.instance.genericCosmeticScript();
+    if (!_adBlockEnabled || generic == null) return const [];
+    return [
+      UserScript(
+        source: generic,
+        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        groupName: _filterScriptGroup,
+      ),
+    ];
   }
 
   /// Another app has taken the audio session. Pause playback and update the
@@ -276,6 +339,7 @@ class PersistentWebViewState extends ConsumerState<PersistentWebView>
   @override
   void dispose() {
     PictureInPictureService.instance.isInPip.removeListener(_onPipModeChanged);
+    FilterListService.instance.revision.removeListener(_onFilterListsUpdated);
     WidgetsBinding.instance.removeObserver(this);
     _interruptionSub?.cancel();
     _becomingNoisySub?.cancel();
@@ -478,6 +542,19 @@ void _enterBackground() {
   bool _isMusicUrl(String? url) =>
       url != null && url.contains('music.youtube.com');
 
+  /// YouTube's mobile bottom sheets (player settings, quality, speed, ...)
+  /// push and pop a `#bottom-sheet` fragment. Those are the same page, so
+  /// watch URLs are compared without the fragment — otherwise the swap makes
+  /// the video tab look like a new video and reload it.
+  static String _stripFragment(String url) {
+    final i = url.indexOf('#');
+    return i == -1 ? url : url.substring(0, i);
+  }
+
+  bool _isVideoTabUrl(String url) =>
+      _videoTabUrl != null &&
+      _stripFragment(_videoTabUrl!) == _stripFragment(url);
+
   void _onLoadStart(InAppWebViewController controller, WebUri? url) {
     _currentUrl = url?.toString();
     // The browse tab now holds a page: the platform (not the hub) is on
@@ -496,6 +573,7 @@ void _enterBackground() {
 
   Future<void> _onLoadStop(
       InAppWebViewController controller, WebUri? url) async {
+    _applySiteCosmetics(controller, url?.toString());
     _loadingTimer?.cancel();
     _platformLoadingTimeout?.cancel();
     if (mounted) {
@@ -509,7 +587,7 @@ void _enterBackground() {
       if (_isMusicUrl(urlStr)) {
         // YouTube Music: keep the watch page in this (browse) tab.
         _handleWatchPage(controller, urlStr);
-      } else if (_videoTabUrl != null && _videoTabUrl == urlStr) {
+      } else if (_isVideoTabUrl(urlStr)) {
         _handleWatchPage(controller, urlStr);
       } else {
         _openVideoTab(urlStr);
@@ -572,8 +650,8 @@ void _enterBackground() {
     final urlStr = url?.toString();
     if (urlStr == null) return;
     if (urlStr.contains('youtube.com') && urlStr.contains('/watch')) {
-      if (urlStr != _videoTabUrl) {
-        _videoTabUrl = urlStr;
+      if (!_isVideoTabUrl(urlStr)) {
+        _videoTabUrl = _stripFragment(urlStr);
         _endedHandled = false;
       }
       _handleWatchPage(controller, urlStr);
@@ -586,7 +664,7 @@ void _enterBackground() {
     if (urlStr.contains('youtube.com') &&
         urlStr.contains('/watch') &&
         !_isMusicUrl(urlStr)) {
-      if (urlStr != _videoTabUrl) _openVideoTab(urlStr);
+      if (!_isVideoTabUrl(urlStr)) _openVideoTab(urlStr);
     }
   }
 
@@ -1542,7 +1620,7 @@ void _enterBackground() {
   /// built. The tab is expanded and fades in from the bottom so a new video
   /// selected on the browse tab visibly pops the second tab back up.
   void _openVideoTab(String url) {
-    final sameTab = _videoTabUrl == url;
+    final sameTab = _isVideoTabUrl(url);
     _videoTabUrl = url;
     if (!sameTab) {
       _endedHandled = false;
@@ -1984,7 +2062,12 @@ void _enterBackground() {
                     injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
                     groupName: _adBlockScriptGroup,
                   ),
+                  ..._filterUserScripts(),
                 ],
+                UserScript(
+                  source: YouTubeJS.forceH264CodecScript,
+                  injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+                ),
                 UserScript(
                   source: YouTubeJS.visibilityKeepAliveScript,
                   injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
@@ -2033,8 +2116,11 @@ void _enterBackground() {
                   _recoverWebProcess(video: false),
               shouldInterceptRequest: (controller, request) async {
                 if (!_adBlockEnabled) return null;
-                return WebViewAdBlocker.intercept(request);
+                return WebViewAdBlocker.intercept(request,
+                    pageUrl: _currentUrl);
               },
+              onPageCommitVisible: (controller, url) =>
+                  _applySiteCosmetics(controller, url?.toString()),
               shouldOverrideUrlLoading: (controller, navigationAction) async {
                 final url = navigationAction.request.url;
                 if (url != null) {
@@ -2123,7 +2209,13 @@ void _enterBackground() {
                               UserScriptInjectionTime.AT_DOCUMENT_START,
                           groupName: _adBlockScriptGroup,
                         ),
+                        ..._filterUserScripts(),
                       ],
+                      UserScript(
+                        source: YouTubeJS.forceH264CodecScript,
+                        injectionTime:
+                            UserScriptInjectionTime.AT_DOCUMENT_START,
+                      ),
                       UserScript(
                         source: YouTubeJS.visibilityKeepAliveScript,
                         injectionTime:
@@ -2172,8 +2264,11 @@ void _enterBackground() {
                         _recoverWebProcess(video: true),
                     shouldInterceptRequest: (controller, request) async {
                       if (!_adBlockEnabled) return null;
-                      return WebViewAdBlocker.intercept(request);
+                      return WebViewAdBlocker.intercept(request,
+                          pageUrl: _videoTabUrl);
                     },
+                    onPageCommitVisible: (controller, url) =>
+                        _applySiteCosmetics(controller, url?.toString()),
                     shouldOverrideUrlLoading:
                         (controller, navigationAction) async {
                       final url = navigationAction.request.url;

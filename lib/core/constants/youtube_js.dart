@@ -464,6 +464,69 @@ class YouTubeJS {
       ensureBar();
     })();
   ''';
+
+  /// Forces YouTube to stream H.264 (avc1) instead of VP9/AV1 on Android.
+  ///
+  /// With the Chrome-Android user agent, YouTube serves VP9 — and HDR VP9 for
+  /// capable displays. On some devices (observed on a OnePlus 15 / Snapdragon
+  /// 8 Elite running the Oplus VPP/ToneMapper HDR pipeline) the VP9/HDR decoder
+  /// cannot bind to the texture-layer WebView surface: it loops recreating the
+  /// decoder and emits empty (black) output buffers, so the player shows a
+  /// loader, then a black screen, then "Something went wrong. Tap to retry."
+  /// H.264 is the universally supported baseline codec (SDR, no tonemap path),
+  /// so declining VP9/VP8/AV1 here makes YouTube pick avc1, which decodes
+  /// reliably on every device. The only trade-off is a 1080p ceiling (1440p+
+  /// and HDR are VP9/AV1 only) — imperceptible on a phone and worth the
+  /// rock-solid playback. iOS already gets H.264 via its Safari UA, so this is
+  /// scoped to Android and changes nothing there.
+  static const String forceH264CodecScript = '''
+    (function() {
+      if (location.hostname.indexOf('youtube.com') === -1) return;
+      if (!/Android/.test(navigator.userAgent)) return;
+
+      // Video codecs to decline so the player falls back to H.264 (avc1).
+      var BLOCK = /vp0?9|vp8|av01/i;
+
+      // 1) Media Source Extensions probing (the main HTML5 player path).
+      try {
+        if (window.MediaSource && MediaSource.isTypeSupported) {
+          var mseOrig = MediaSource.isTypeSupported.bind(MediaSource);
+          MediaSource.isTypeSupported = function(type) {
+            if (type && BLOCK.test(type)) return false;
+            return mseOrig(type);
+          };
+        }
+      } catch (e) {}
+
+      // 2) <video>.canPlayType fallback probing.
+      try {
+        var cptOrig = HTMLMediaElement.prototype.canPlayType;
+        HTMLMediaElement.prototype.canPlayType = function(type) {
+          if (type && BLOCK.test(type)) return '';
+          return cptOrig.call(this, type);
+        };
+      } catch (e) {}
+
+      // 3) Media Capabilities API (modern codec negotiation).
+      try {
+        var mc = navigator.mediaCapabilities;
+        if (mc && mc.decodingInfo) {
+          var mcOrig = mc.decodingInfo.bind(mc);
+          mc.decodingInfo = function(cfg) {
+            try {
+              var ct = cfg && cfg.video && cfg.video.contentType;
+              if (ct && BLOCK.test(ct)) {
+                return Promise.resolve(
+                    { supported: false, smooth: false, powerEfficient: false });
+              }
+            } catch (e) {}
+            return mcOrig(cfg);
+          };
+        }
+      } catch (e) {}
+    })();
+  ''';
+
 }
 
 /// Scripts exclusive to the video tab (the dedicated /watch playback WebView).
