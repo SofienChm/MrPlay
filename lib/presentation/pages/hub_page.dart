@@ -6,6 +6,7 @@ import '../../data/models/custom_bookmark.dart';
 import '../../data/models/platform_model.dart';
 import '../../data/repositories/custom_bookmarks_repository.dart';
 import '../../data/repositories/settings_repository.dart';
+import '../../services/platform_visibility_service.dart';
 import '../../services/analytics_service.dart';
 import '../../widgets/native_ad_slot.dart';
 import '../widgets/platform_card.dart';
@@ -62,6 +63,16 @@ class _HubPageState extends State<HubPage> {
     _searchController.addListener(_syncSearchFromController);
     _loadCustomBookmarks();
     _loadDefaultPlatform();
+    PlatformVisibilityService.instance.visible
+        .addListener(_onVisiblePlatformsChanged);
+  }
+
+  /// Manage Platforms or Remote Config changed which platforms show.
+  void _onVisiblePlatformsChanged() {
+    if (!mounted) return;
+    setState(() {
+      if (!_showResults) _filteredPlatforms = _allPlatforms;
+    });
   }
 
   Future<void> _loadDefaultPlatform() async {
@@ -85,6 +96,8 @@ class _HubPageState extends State<HubPage> {
 
   @override
   void dispose() {
+    PlatformVisibilityService.instance.visible
+        .removeListener(_onVisiblePlatformsChanged);
     _searchController.removeListener(_syncSearchFromController);
     _searchController.dispose();
     super.dispose();

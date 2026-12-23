@@ -15,6 +15,7 @@ import 'data/repositories/settings_repository.dart';
 import 'services/ad_config_service.dart';
 import 'services/firebase_apps.dart';
 import 'services/filter_list_service.dart';
+import 'services/platform_visibility_service.dart';
 
 /// Runs the Google UMP consent flow. Shows the consent form only when required
 /// (EEA/UK users); never blocks app start on failure.
@@ -77,6 +78,9 @@ void main() async {
   try {
     await FirebaseApps.init();
   } catch (_) {}
+
+  // Saved hub platform choices + last activated Remote Config values.
+  await PlatformVisibilityService.instance.init();
 
   // Pull the AdMob banner unit id from Remote Config (defaults to the Google
   // test unit). Fire-and-forget: the banner swaps itself to the remote key

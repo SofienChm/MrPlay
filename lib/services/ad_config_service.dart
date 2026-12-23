@@ -4,6 +4,7 @@ import 'package:firebase_remote_config/firebase_remote_config.dart';
 import 'package:flutter/foundation.dart';
 
 import 'firebase_apps.dart';
+import 'platform_visibility_service.dart';
 
 /// Reads the AdMob banner unit id from Firebase Remote Config so the developer
 /// can switch between banner units in the Firebase console — without shipping a
@@ -92,7 +93,10 @@ class AdConfigService {
   Future<void> init() async {
     try {
       final rc = FirebaseApps.remoteConfig;
-      _updatesSub ??= rc.onConfigUpdated.listen((_) {
+      _updatesSub ??= rc.onConfigUpdated.listen((_) async {
+        // Real-time updates are only fetched; activate them so the new
+        // values are actually readable.
+        await rc.activate();
         _applyCurrent();
       });
       // The visibility keys only exist in the console once the developer adds
@@ -172,6 +176,8 @@ class AdConfigService {
         hubBannerEnabled.value = hubEnabled;
       }
     } catch (_) {}
+    // Hub platform switches (platform_<id>_enabled, platforms_reset).
+    PlatformVisibilityService.instance.applyRemoteConfig();
   }
 
   String _effectiveUnitOf(String raw, {required String fallback}) {

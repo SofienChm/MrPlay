@@ -9,6 +9,7 @@ import '../../data/repositories/settings_repository.dart';
 import '../../data/repositories/watch_history_repository.dart';
 import '../../services/recent_activity_service.dart';
 import 'history_page.dart';
+import 'manage_platforms_page.dart';
 import 'toggles_page.dart';
 import 'faq_page.dart';
 import 'in_app_browser_page.dart';
@@ -311,8 +312,19 @@ class _SettingsPageState extends State<SettingsPage> {
           const _SectionHeader(title: 'Manage Apps'),
           _SettingsTile(
             icon: Icons.apps,
-            title: 'Choose Platforms',
+            title: 'Manage Platforms',
             subtitle: 'Select which platforms appear in your hub',
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                  settings: const RouteSettings(name: 'ManagePlatforms'),
+                  builder: (_) => const ManagePlatformsPage()),
+            ),
+          ),
+          _SettingsTile(
+            icon: Icons.push_pin_outlined,
+            title: 'Default Platform',
+            subtitle: 'Shown first on your hub: $_defaultPlatform',
             trailing: const Icon(Icons.chevron_right),
             onTap: () => _showPlatformPicker(),
           ),

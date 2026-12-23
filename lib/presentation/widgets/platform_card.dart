@@ -16,32 +16,9 @@ class PlatformCard extends StatefulWidget {
 
   @override
   State<PlatformCard> createState() => _PlatformCardState();
-}
 
-class _PlatformCardState extends State<PlatformCard>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _scaleAnimation;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 150),
-      vsync: this,
-    );
-    _scaleAnimation = Tween<double>(begin: 1.0, end: 0.96).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
-    );
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  IconData _getIconData(String iconName) {
+  /// Material icon for a platform's `icon` key.
+  static IconData iconFor(String iconName) {
     switch (iconName) {
       case 'youtube':
         return Icons.play_circle_filled;
@@ -95,6 +72,30 @@ class _PlatformCardState extends State<PlatformCard>
       default:
         return Icons.open_in_browser;
     }
+  }
+}
+
+class _PlatformCardState extends State<PlatformCard>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _scaleAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      duration: const Duration(milliseconds: 150),
+      vsync: this,
+    );
+    _scaleAnimation = Tween<double>(begin: 1.0, end: 0.96).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
   }
 
   @override
@@ -155,7 +156,7 @@ class _PlatformCardState extends State<PlatformCard>
               Align(
                 alignment: Alignment.bottomRight,
                 child: Icon(
-                  _getIconData(widget.platform.icon),
+                  PlatformCard.iconFor(widget.platform.icon),
                   size: 24,
                   color: color,
                 ),
