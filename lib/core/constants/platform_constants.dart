@@ -25,7 +25,7 @@ class PlatformConstants {
     'dailymotion',
     'kick',
     'twitch',
-    '9gag',
+    'rumble',
   };
 
   /// Platforms currently shown on the hub.

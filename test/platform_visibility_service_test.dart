@@ -9,11 +9,11 @@ void main() {
   byId(String id) =>
       PlatformConstants.all.firstWhere((p) => p.id == id);
 
-  test('defaults show DailyMotion, Kick, Twitch and 9GAG only', () async {
+  test('defaults show DailyMotion, Kick, Twitch and Rumble only', () async {
     SharedPreferences.setMockInitialValues({});
     await service.init();
     expect(service.visible.value.map((p) => p.id).toSet(),
-        {'dailymotion', 'kick', 'twitch', '9gag'});
+        {'dailymotion', 'kick', 'twitch', 'rumble'});
   });
 
   test('user choice wins and is saved', () async {
